@@ -242,8 +242,19 @@ static void CL_UpdatePredictSetting(void)
 }
 
 #if USE_FPS
-static void CL_UpdateRateSetting(void)
+void CL_UpdateRateSetting(void)
 {
+    if (cls.serverProtocol == PROTOCOL_VERSION_KINGPIN) {
+        if (cls.state < ca_connected || cls.demo.playback) {
+            return;
+        }
+        if (cls.kp_server_fps <= BASE_FRAMERATE && cls.kp_update_fps <= BASE_FRAMERATE) {
+            return;
+        }
+        CL_ClientCommand(va("\177p upd %d\n", cls.kp_server_fps));
+        return;
+    }
+
     if (cls.netchan.protocol != PROTOCOL_VERSION_Q2PRO) {
         return;
     }
@@ -493,6 +504,12 @@ void CL_CheckForResend(void)
                    PROTOCOL_VERSION_Q2PRO_CURRENT);
         cls.quakePort = net_qport->integer & 0xff;
         break;
+#if USE_FPS
+    case PROTOCOL_VERSION_KINGPIN:
+        Q_strlcpy(tail, " fps", sizeof(tail));
+        cls.quakePort = net_qport->integer;
+        break;
+#endif
     default:
         tail[0] = 0;
         cls.quakePort = net_qport->integer;
@@ -784,6 +801,10 @@ void CL_Disconnect(error_type_t type)
 
     cls.state = ca_disconnected;
     cls.userinfo_modified = 0;
+#if USE_FPS
+    cls.kp_server_fps = 0;
+    cls.kp_update_fps = 0;
+#endif
 
     // start menu track, or stop music
     if (type == ERR_DROP || type == ERR_DISCONNECT) {
@@ -3356,6 +3377,11 @@ static inline int fps_to_msec(int fps)
     return 1000 / fps;
 }
 
+static inline int fps_to_msec_ceil(int fps)
+{
+    return (1000 + fps - 1) / fps;
+}
+
 static void warn_on_fps_rounding(const cvar_t *cvar, int msec)
 {
     static bool warned = false;
@@ -3380,14 +3406,15 @@ static void warn_on_fps_rounding(const cvar_t *cvar, int msec)
     }
 }
 
-static int fps_to_clamped_msec(cvar_t *cvar, int min, int max)
+static int fps_to_clamped_msec(cvar_t *cvar, int min, int max, bool ceil_msec)
 {
-    int msec;
+    int fps, msec;
 
     if (cvar->integer == 0)
-        return fps_to_msec(max);
+        return ceil_msec ? fps_to_msec_ceil(max) : fps_to_msec(max);
 
-    msec = fps_to_msec(Cvar_ClampInteger(cvar, min, max));
+    fps = Cvar_ClampInteger(cvar, min, max);
+    msec = ceil_msec ? fps_to_msec_ceil(fps) : fps_to_msec(fps);
 
     if (cvar->modified) {
         warn_on_fps_rounding(cvar, msec);
@@ -3427,16 +3454,16 @@ void CL_UpdateFrameTimes(void)
         sync_mode = SYNC_SLEEP_60;
     } else if (cl_async->integer > 0) {
         // run physics and refresh separately
-        phys_msec = fps_to_clamped_msec(cl_maxfps, MIN_PHYS_HZ, MAX_PHYS_HZ);
+        phys_msec = fps_to_clamped_msec(cl_maxfps, MIN_PHYS_HZ, MAX_PHYS_HZ, true);
         if (cl_async->integer > 1 && r_config.flags & QVF_VIDEOSYNC) {
             sync_mode = ASYNC_VIDEO;
         } else {
-            ref_msec = fps_to_clamped_msec(r_maxfps, MIN_REF_HZ, MAX_REF_HZ);
+            ref_msec = fps_to_clamped_msec(r_maxfps, MIN_REF_HZ, MAX_REF_HZ, false);
             sync_mode = ASYNC_FULL;
         }
     } else {
         // everything ticks in sync with refresh
-        main_msec = fps_to_clamped_msec(cl_maxfps, MIN_PHYS_HZ, MAX_PHYS_HZ);
+        main_msec = fps_to_clamped_msec(cl_maxfps, MIN_PHYS_HZ, MAX_PHYS_HZ, true);
         sync_mode = SYNC_MAXFPS;
     }
 

@@ -301,7 +301,7 @@ endif()
 # Common Features & Protocols
 set(USE_AUTOREPLY 1)
 set(USE_DEBUG ${ENABLE_DEBUG})
-set(USE_FPS 0)
+set(USE_FPS 1)
 set(USE_GLES 0)
 set(USE_ICMP 1)
 set(USE_MD3 1)

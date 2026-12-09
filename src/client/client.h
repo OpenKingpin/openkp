@@ -460,6 +460,10 @@ typedef struct {
     netchan_t   netchan;
     int         serverProtocol;     // in case we are doing some kind of version hack
     int         protocolVersion;    // minor version
+#if USE_FPS
+    int         kp_server_fps;      // sv_fps reported by kpded2 via "\177p fps"
+    int         kp_update_fps;      // active update rate confirmed via "\177p upd"
+#endif
 
     int         challenge;          // from the server to use for connecting
 
@@ -665,6 +669,9 @@ void CL_Init(void);
 void CL_Quit_f(void);
 void CL_Disconnect(error_type_t type);
 void CL_UpdateRecordingSetting(void);
+#if USE_FPS
+void CL_UpdateRateSetting(void);
+#endif
 void CL_Begin(void);
 void CL_CheckForResend(void);
 void CL_ClearState(void);

@@ -439,6 +439,13 @@ static void CL_Record_f(void)
     MSG_WriteShort(cl.clientNum);
     MSG_WriteString(cl.configstrings[CS_NAME]);
 
+#if USE_FPS
+    if (cls.serverProtocol == PROTOCOL_VERSION_KINGPIN && cl.frametime.div > 1) {
+        MSG_WriteByte(svc_stufftext);
+        MSG_WriteString(va("\177p upd %d 1\n", cl.frametime.div * BASE_FRAMERATE));
+    }
+#endif
+
     // configstrings
     for (i = 0; i < cl.csr.end; i++) {
         s = cl.configstrings[i];

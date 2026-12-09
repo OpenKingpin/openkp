@@ -581,8 +581,12 @@ static void CL_ParseServerData(void)
     PmoveInit(&cl.pmp);
 
 #if USE_FPS
-    // setup default frame times
-    cl.frametime = Com_ComputeFrametime(BASE_FRAMERATE);
+    // setup default frame times (preserve kpded2 update rate across map changes)
+    int initial_fps = (!cls.demo.playback &&
+                       cls.serverProtocol == PROTOCOL_VERSION_KINGPIN &&
+                       cls.kp_update_fps > BASE_FRAMERATE)
+                      ? cls.kp_update_fps : BASE_FRAMERATE;
+    cl.frametime = Com_ComputeFrametime(initial_fps);
     cl.frametime_inv = cl.frametime.div * BASE_1_FRAMETIME;
 #endif
 
@@ -1451,12 +1455,52 @@ static void CL_ParseCenterPrint(void)
     }
 }
 
+#if USE_FPS
+static void set_server_fps(int value);
+
+static bool CL_ParseKingpinPatchedStufftext(const char *s)
+{
+    if (cls.serverProtocol != PROTOCOL_VERSION_KINGPIN || strncmp(s, "\177p ", 3)) {
+        return false;
+    }
+
+    const char *arg = s + 3;
+    if (!strncmp(arg, "fps ", 4)) {
+        int fps = Q_atoi(arg + 4);
+        if (!cls.demo.playback && fps >= BASE_FRAMERATE) {
+            cls.kp_server_fps = fps;
+            Com_DPrintf("kpded2 server fps: %d\n", fps);
+            CL_UpdateRateSetting();
+        }
+        return true;
+    }
+
+    if (!strncmp(arg, "upd ", 4)) {
+        int fps = Q_atoi(arg + 4);
+        if (fps >= BASE_FRAMERATE) {
+            if (!cls.demo.playback) {
+                cls.kp_update_fps = fps;
+            }
+            set_server_fps(fps);
+        }
+        return true;
+    }
+
+    return true;
+}
+#endif
+
 static void CL_ParseStuffText(void)
 {
     char s[MAX_STRING_CHARS];
 
     MSG_ReadString(s, sizeof(s));
     SHOWNET(3, "    \"%s\"\n", Com_MakePrintable(s));
+#if USE_FPS
+    if (CL_ParseKingpinPatchedStufftext(s)) {
+        return;
+    }
+#endif
     Cbuf_AddText(&cl_cmdbuf, s);
 }
 
@@ -1864,8 +1908,19 @@ bool CL_SeekDemoMessage(void)
             // fall through
 
         case svc_centerprint:
-        case svc_stufftext:
             MSG_ReadString(NULL, 0);
+            break;
+
+        case svc_stufftext:
+#if USE_FPS
+            {
+                char s[MAX_STRING_CHARS];
+                MSG_ReadString(s, sizeof(s));
+                CL_ParseKingpinPatchedStufftext(s);
+            }
+#else
+            MSG_ReadString(NULL, 0);
+#endif
             break;
 
         case svc_serverdata:
