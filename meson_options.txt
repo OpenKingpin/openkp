@@ -111,6 +111,11 @@ option('packetdup-hack',
   value: false,
   description: 'Server side packet duplication hack')
 
+option('ref-vulkan',
+  type: 'boolean',
+  value: false,
+  description: 'Build experimental Vulkan renderer (dev only)')
+
 option('save-games',
   type: 'boolean',
   value: true,

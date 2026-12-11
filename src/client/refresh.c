@@ -406,6 +406,56 @@ static void vid_driver_g(genctx_t *ctx)
         Prompt_AddMatch(ctx, vid_drivers[i]->name);
 }
 
+#if USE_REF_VULKAN
+refcfg_t r_config;
+const ref_export_t *re = &ref_gl;
+
+static void r_backend_g(genctx_t *ctx)
+{
+    Prompt_AddMatch(ctx, "gl");
+    Prompt_AddMatch(ctx, "vulkan");
+}
+
+bool R_IsVulkan(void)
+{
+    return re == &ref_vk;
+}
+
+bool R_Init(bool total) { return re->Init(total); }
+void R_Shutdown(bool total) { re->Shutdown(total); }
+void R_BeginRegistration(const char *map) { re->BeginRegistration(map); }
+qhandle_t R_RegisterModel(const char *name) { return re->RegisterModel(name); }
+qhandle_t R_RegisterImage(const char *name, imagetype_t type, imageflags_t flags) { return re->RegisterImage(name, type, flags); }
+void R_SetSky(const char *name, float rotate, bool autorotate, const vec3_t axis) { re->SetSky(name, rotate, autorotate, axis); }
+void R_EndRegistration(void) { re->EndRegistration(); }
+void R_RenderFrame(const refdef_t *fd) { re->RenderFrame(fd); }
+void R_LightPoint(const vec3_t origin, vec3_t light) { re->LightPoint(origin, light); }
+void R_ClearColor(void) { re->ClearColor(); }
+void R_SetAlpha(float alpha) { re->SetAlpha(alpha); }
+void R_SetColor(uint32_t color) { re->SetColor(color); }
+void R_SetClipRect(const clipRect_t *clip) { re->SetClipRect(clip); }
+float R_ClampScale(cvar_t *var) { return re->ClampScale(var); }
+void R_SetScale(float scale) { re->SetScale(scale); }
+void R_DrawChar(int x, int y, int flags, int ch, qhandle_t font) { re->DrawChar(x, y, flags, ch, font); }
+int R_DrawString(int x, int y, int flags, size_t maxChars, const char *string, qhandle_t font) { return re->DrawString(x, y, flags, maxChars, string, font); }
+void R_DrawSizedString(int x, int y, int cw, int ch, int flags, const char *string, qhandle_t font) { re->DrawSizedString(x, y, cw, ch, flags, string, font); }
+bool R_GetPicSize(int *w, int *h, qhandle_t pic) { return re->GetPicSize(w, h, pic); }
+void R_DrawPic(int x, int y, qhandle_t pic) { re->DrawPic(x, y, pic); }
+void R_DrawStretchPic(int x, int y, int w, int h, qhandle_t pic) { re->DrawStretchPic(x, y, w, h, pic); }
+void R_DrawKeepAspectPic(int x, int y, int w, int h, qhandle_t pic) { re->DrawKeepAspectPic(x, y, w, h, pic); }
+void R_DrawStretchRaw(int x, int y, int w, int h) { re->DrawStretchRaw(x, y, w, h); }
+void R_UpdateRawPic(int pic_w, int pic_h, const uint32_t *pic) { re->UpdateRawPic(pic_w, pic_h, pic); }
+void R_TileClear(int x, int y, int w, int h, qhandle_t pic) { re->TileClear(x, y, w, h, pic); }
+void R_DrawFill8(int x, int y, int w, int h, int c) { re->DrawFill8(x, y, w, h, c); }
+void R_DrawFill32(int x, int y, int w, int h, uint32_t color) { re->DrawFill32(x, y, w, h, color); }
+void R_BeginFrame(void) { re->BeginFrame(); }
+void R_EndFrame(void) { re->EndFrame(); }
+void R_ModeChanged(int width, int height, int flags) { re->ModeChanged(width, height, flags); }
+bool R_VideoSync(void) { return re->VideoSync(); }
+r_opengl_config_t R_GetGLConfig(void) { return re->GetGLConfig(); }
+unsigned R_GetDriverMask(void) { return re->GetDriverMask(); }
+#endif
+
 /*
 ============
 CL_InitRefresh
@@ -421,6 +471,14 @@ void CL_InitRefresh(void)
     }
 
     Cvar_Get("vid_ref", "gl", CVAR_ROM);
+#if USE_REF_VULKAN
+    cvar_t *r_backend = Cvar_Get("r_backend", "gl", CVAR_ARCHIVE | CVAR_REFRESH);
+    r_backend->generator = r_backend_g;
+    if (!Q_stricmp(r_backend->string, "vulkan"))
+        re = &ref_vk;
+    else
+        re = &ref_gl;
+#endif
 
     // Create the video variables so we know how to start the graphics drivers
     cvar_t *vid_driver = Cvar_Get("vid_driver", "", CVAR_REFRESH);
@@ -464,12 +522,32 @@ void CL_InitRefresh(void)
         for (i = 0; vid_drivers[i]; i++) {
             if (i == tried || !vid_drivers[i]->probe || !vid_drivers[i]->probe())
                 continue;
+#if USE_REF_VULKAN
+            if (R_IsVulkan() && !vid_drivers[i]->vk_create_surface)
+                continue;
+#endif
             vid = vid_drivers[i];
             if ((ok = R_Init(true)))
                 break;
         }
         Cvar_Reset(vid_driver);
     }
+
+#if USE_REF_VULKAN
+    if (!ok && R_IsVulkan()) {
+        Com_EPrintf("Vulkan initialization failed (%s), falling back to OpenGL.\n",
+                    Com_GetLastError());
+        re = &ref_gl;
+        Cvar_Set("r_backend", "gl");
+        for (i = 0; vid_drivers[i]; i++) {
+            if (!vid_drivers[i]->probe || !vid_drivers[i]->probe())
+                continue;
+            vid = vid_drivers[i];
+            if ((ok = R_Init(true)))
+                break;
+        }
+    }
+#endif
 
     if (!ok)
         Com_Error(ERR_FATAL, "Couldn't initialize refresh: %s", Com_GetLastError());

@@ -34,6 +34,76 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "images.h"
 #include "qgl.h"
 
+#if USE_REF_VULKAN
+#define R_Init              GL_R_Init
+#define R_Shutdown          GL_R_Shutdown
+#define R_BeginRegistration GL_R_BeginRegistration
+#define R_RegisterModel     GL_R_RegisterModel
+#define R_RegisterImage     GL_R_RegisterImage
+#define R_SetSky            GL_R_SetSky
+#define R_EndRegistration   GL_R_EndRegistration
+#define R_RenderFrame       GL_R_RenderFrame
+#define R_LightPoint        GL_R_LightPoint
+#define R_ClearColor        GL_R_ClearColor
+#define R_SetAlpha          GL_R_SetAlpha
+#define R_SetColor          GL_R_SetColor
+#define R_SetClipRect       GL_R_SetClipRect
+#define R_ClampScale        GL_R_ClampScale
+#define R_SetScale          GL_R_SetScale
+#define R_DrawChar          GL_R_DrawChar
+#define R_DrawString        GL_R_DrawString
+#define R_DrawSizedString   GL_R_DrawSizedString
+#define R_GetPicSize        GL_R_GetPicSize
+#define R_DrawPic           GL_R_DrawPic
+#define R_DrawStretchPic    GL_R_DrawStretchPic
+#define R_DrawKeepAspectPic GL_R_DrawKeepAspectPic
+#define R_DrawStretchRaw    GL_R_DrawStretchRaw
+#define R_UpdateRawPic      GL_R_UpdateRawPic
+#define R_TileClear         GL_R_TileClear
+#define R_DrawFill8         GL_R_DrawFill8
+#define R_DrawFill32        GL_R_DrawFill32
+#define R_BeginFrame        GL_R_BeginFrame
+#define R_EndFrame          GL_R_EndFrame
+#define R_ModeChanged       GL_R_ModeChanged
+#define R_VideoSync         GL_R_VideoSync
+#define R_GetGLConfig       GL_R_GetGLConfig
+#define R_GetDriverMask     GL_R_GetDriverMask
+
+bool GL_R_Init(bool total);
+void GL_R_Shutdown(bool total);
+void GL_R_BeginRegistration(const char *map);
+qhandle_t GL_R_RegisterModel(const char *name);
+qhandle_t GL_R_RegisterImage(const char *name, imagetype_t type, imageflags_t flags);
+void GL_R_SetSky(const char *name, float rotate, bool autorotate, const vec3_t axis);
+void GL_R_EndRegistration(void);
+void GL_R_RenderFrame(const refdef_t *fd);
+void GL_R_LightPoint(const vec3_t origin, vec3_t light);
+void GL_R_ClearColor(void);
+void GL_R_SetAlpha(float alpha);
+void GL_R_SetColor(uint32_t color);
+void GL_R_SetClipRect(const clipRect_t *clip);
+float GL_R_ClampScale(cvar_t *var);
+void GL_R_SetScale(float scale);
+void GL_R_DrawChar(int x, int y, int flags, int ch, qhandle_t font);
+int GL_R_DrawString(int x, int y, int flags, size_t maxChars, const char *string, qhandle_t font);
+void GL_R_DrawSizedString(int x, int y, int cw, int ch, int flags, const char *string, qhandle_t font);
+bool GL_R_GetPicSize(int *w, int *h, qhandle_t pic);
+void GL_R_DrawPic(int x, int y, qhandle_t pic);
+void GL_R_DrawStretchPic(int x, int y, int w, int h, qhandle_t pic);
+void GL_R_DrawKeepAspectPic(int x, int y, int w, int h, qhandle_t pic);
+void GL_R_DrawStretchRaw(int x, int y, int w, int h);
+void GL_R_UpdateRawPic(int pic_w, int pic_h, const uint32_t *pic);
+void GL_R_TileClear(int x, int y, int w, int h, qhandle_t pic);
+void GL_R_DrawFill8(int x, int y, int w, int h, int c);
+void GL_R_DrawFill32(int x, int y, int w, int h, uint32_t color);
+void GL_R_BeginFrame(void);
+void GL_R_EndFrame(void);
+void GL_R_ModeChanged(int width, int height, int flags);
+bool GL_R_VideoSync(void);
+r_opengl_config_t GL_R_GetGLConfig(void);
+unsigned GL_R_GetDriverMask(void);
+#endif
+
 /*
  * gl_main.c
  *

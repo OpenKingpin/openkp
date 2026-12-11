@@ -258,3 +258,49 @@ bool    R_VideoSync(void);
 
 r_opengl_config_t R_GetGLConfig(void);
 unsigned R_GetDriverMask(void);
+
+#if USE_REF_VULKAN
+typedef struct {
+    bool (*Init)(bool total);
+    void (*Shutdown)(bool total);
+    void (*BeginRegistration)(const char *map);
+    qhandle_t (*RegisterModel)(const char *name);
+    qhandle_t (*RegisterImage)(const char *name, imagetype_t type, imageflags_t flags);
+    void (*SetSky)(const char *name, float rotate, bool autorotate, const vec3_t axis);
+    void (*EndRegistration)(void);
+    void (*RenderFrame)(const refdef_t *fd);
+    void (*LightPoint)(const vec3_t origin, vec3_t light);
+    void (*ClearColor)(void);
+    void (*SetAlpha)(float alpha);
+    void (*SetColor)(uint32_t color);
+    void (*SetClipRect)(const clipRect_t *clip);
+    float (*ClampScale)(cvar_t *var);
+    void (*SetScale)(float scale);
+    void (*DrawChar)(int x, int y, int flags, int ch, qhandle_t font);
+    int (*DrawString)(int x, int y, int flags, size_t maxChars, const char *string, qhandle_t font);
+    void (*DrawSizedString)(int x, int y, int cw, int ch, int flags, const char *string, qhandle_t font);
+    bool (*GetPicSize)(int *w, int *h, qhandle_t pic);
+    void (*DrawPic)(int x, int y, qhandle_t pic);
+    void (*DrawStretchPic)(int x, int y, int w, int h, qhandle_t pic);
+    void (*DrawKeepAspectPic)(int x, int y, int w, int h, qhandle_t pic);
+    void (*DrawStretchRaw)(int x, int y, int w, int h);
+    void (*UpdateRawPic)(int pic_w, int pic_h, const uint32_t *pic);
+    void (*TileClear)(int x, int y, int w, int h, qhandle_t pic);
+    void (*DrawFill8)(int x, int y, int w, int h, int c);
+    void (*DrawFill32)(int x, int y, int w, int h, uint32_t color);
+    void (*BeginFrame)(void);
+    void (*EndFrame)(void);
+    void (*ModeChanged)(int width, int height, int flags);
+    bool (*VideoSync)(void);
+    r_opengl_config_t (*GetGLConfig)(void);
+    unsigned (*GetDriverMask)(void);
+} ref_export_t;
+
+extern const ref_export_t ref_gl;
+extern const ref_export_t ref_vk;
+extern const ref_export_t *re;
+
+bool R_IsVulkan(void);
+#else
+static inline bool R_IsVulkan(void) { return false; }
+#endif

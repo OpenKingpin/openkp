@@ -827,6 +827,13 @@ IMG_Load
 */
 void IMG_Load(image_t *image, byte *pic)
 {
+#if USE_REF_VULKAN
+    if (R_IsVulkan()) {
+        extern void VK_IMG_Load(image_t *image, byte *pic);
+        VK_IMG_Load(image, pic);
+        return;
+    }
+#endif
     byte    *src, *dst;
     int     i, s, t, maxlevel;
     int     width, height;
@@ -891,6 +898,13 @@ void IMG_Load(image_t *image, byte *pic)
 
 void IMG_Unload(image_t *image)
 {
+#if USE_REF_VULKAN
+    if (R_IsVulkan()) {
+        extern void VK_IMG_Unload(image_t *image);
+        VK_IMG_Unload(image);
+        return;
+    }
+#endif
     if (image->texnum && !(image->flags & IF_SCRAP)) {
         GLuint tex[2] = { image->texnum, image->texnum2 };
 

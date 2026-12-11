@@ -99,6 +99,14 @@ typedef struct screenshot_s screenshot_t;
 
 typedef int (*save_cb_t)(const screenshot_t *);
 
+#if USE_REF_VULKAN
+#include "refresh/refresh.h"
+#define R_RegisterImage     GL_R_RegisterImage
+#define R_GetPicSize        GL_R_GetPicSize
+qhandle_t GL_R_RegisterImage(const char *name, imagetype_t type, imageflags_t flags);
+bool GL_R_GetPicSize(int *w, int *h, qhandle_t pic);
+#endif
+
 struct screenshot_s {
     save_cb_t save_cb;
     byte *pixels;
