@@ -1969,6 +1969,70 @@ void CL_RocketTrailKP(centity_t *cent, const vec3_t end)
     vec3_t move, vec;
     int count, i, j;
     cparticle_t *p;
+
+    if (cl_img_explode1) {
+        if (Distance(end, cl.refdef.vieworg) >= 64.0f) {
+            vec3_t pos, dir;
+            float len, step = 8.0f, falloff = 1.0f;
+
+            VectorCopy(end, pos);
+            VectorSubtract(cent->lerp_origin, end, dir);
+            len = VectorNormalize(dir);
+
+            if (len >= 8.0f) {
+                while (len >= 8.0f) {
+                    vec3_t vel;
+                    float life, start_sz, end_sz;
+                    int start_frame;
+
+                    falloff -= step * (1.0f / 750.0f);
+                    if (falloff <= 0.0f)
+                        break;
+
+                    life = falloff * (0.85f + frand() * 0.3f);
+                    if (life <= 0.05f)
+                        break;
+
+                    step = 8.0f + (1.0f - life) * 24.0f;
+                    start_sz = step;
+                    end_sz = (life + 0.5f) * 32.0f;
+                    start_frame = Q_clip((int)((1.0f - life) * 14.0f), 0, 13);
+
+                    vel[0] = crand() * 5.0f;
+                    vel[1] = crand() * 5.0f;
+                    vel[2] = crand() * 5.0f;
+
+                    CL_SpawnKpFxSprite(cl_img_explode1, RF_KP_ADDITIVE | RF_KP_SHEET_4X4,
+                                       pos, vel, life, 1.0f, 0.0f,
+                                       start_sz, end_sz, start_sz, end_sz,
+                                       start_frame, 14);
+
+                    VectorMA(pos, step, dir, pos);
+                    len -= step;
+                }
+                VectorCopy(end, cent->lerp_origin);
+            }
+        } else {
+            VectorCopy(end, cent->lerp_origin);
+        }
+
+        if (cl_img_corona_b) {
+            trace_t tr;
+            CL_Trace(&tr, cl.refdef.vieworg, end, vec3_origin, vec3_origin, MASK_SOLID);
+            if (!tr.startsolid && !tr.allsolid && tr.fraction == 1.0f) {
+                entity_t glow = { 0 };
+                glow.skin = cl_img_corona_b;
+                glow.flags = RF_KP_FX_SPRITE | RF_KP_ADDITIVE | RF_TRANSLUCENT;
+                VectorCopy(end, glow.origin);
+                glow.scale = 50.0f;
+                glow.oldorigin[0] = 50.0f;
+                glow.alpha = 1.0f;
+                V_AddEntity(&glow);
+            }
+        }
+        return;
+    }
+
     const float dec = 2.0f;
 
     VectorSubtract(end, cent->lerp_origin, vec);
@@ -2039,6 +2103,24 @@ void CL_GrenadeTrailKP(centity_t *cent, const vec3_t end)
     vec3_t move, vec;
     int count, i, j;
     cparticle_t *p;
+
+    if (cl_img_smoke_sm) {
+        // Emit expanding alpha-blended smoke puffs along the flight path and
+        // periodically while rolling/resting, rate-limited for high FPS.
+        float dist = Distance(cent->lerp_origin, end);
+        if (dist >= 16.0f || cl.time >= cent->fly_stoptime || cl.time < cent->fly_stoptime - 100) {
+            if (!(Q_rand() & 1)) {
+                CL_SpawnKpFxSprite(cl_img_smoke_sm, 0,
+                                   end, vec3_origin, 0.4f,
+                                   0.5f, 0.0f, 1.0f, 96.0f, 1.0f, 96.0f,
+                                   0, 0);
+            }
+            cent->fly_stoptime = cl.time + 30;
+            VectorCopy(end, cent->lerp_origin);
+        }
+        return;
+    }
+
     const float dec = 4.0f;
 
     VectorSubtract(end, cent->lerp_origin, vec);
@@ -2086,13 +2168,14 @@ void CL_GrenadeTrailKP(centity_t *cent, const vec3_t end)
  * @param org World origin of the blast center.
  * @param type Temporary entity blast type (e.g., TE_ROCKET_EXPLOSION, TE_GRENADE_EXPLOSION).
  */
-void CL_ExplosionKP(const vec3_t org, int type)
+void CL_ExplosionKP(const vec3_t org, const vec3_t dir, int count, int type)
 {
     cdlight_t *dl;
     cparticle_t *p;
-    vec3_t diff;
+    vec3_t diff, normal;
     float dist;
     int i, j;
+    bool has_dir = (dir && VectorLengthSquared(dir) > 0.01f);
     bool is_water = (type == TE_ROCKET_EXPLOSION_WATER ||
                      type == TE_GRENADE_EXPLOSION_WATER ||
                      type == TE_CONCUSSION_EXPLOSION_WATER);
@@ -2102,6 +2185,14 @@ void CL_ExplosionKP(const vec3_t org, int type)
                        type == TE_EXPLOSION2_NL);
     bool is_rocket = (type == TE_ROCKET_EXPLOSION ||
                       type == TE_ROCKET_EXPLOSION_WATER);
+    bool is_concussion = (type == TE_CONCUSSION_EXPLOSION ||
+                          type == TE_CONCUSSION_EXPLOSION_WATER ||
+                          type == TE_CONCUSSION_EXPLOSION_BIG);
+
+    if (has_dir)
+        VectorCopy(dir, normal);
+    else
+        VectorSet(normal, 0.0f, 0.0f, 1.0f);
 
     // Screen shake based on distance to player view (exclude rocket launcher impacts)
     if (!is_rocket) {
@@ -2168,36 +2259,83 @@ void CL_ExplosionKP(const vec3_t org, int type)
     // Dynamic light
     dl = CL_AllocDlight(0);
     VectorCopy(org, dl->origin);
-    dl->radius = is_grenade ? 280.0f : 360.0f;
-    VectorSet(dl->color, 1.0f, 0.6f, 0.2f);
-    dl->die = cl.time + (is_grenade ? 250 : 320);
+    dl->radius = is_grenade ? 300.0f : 340.0f;
+    VectorSet(dl->color, 1.0f, 0.78f, 0.45f);
+    dl->die = cl.time + (is_grenade ? 260 : 340);
 
     // Play explosion sound
     const char *sound_path = is_grenade ? "world/explosion2.wav" : "world/explosion1.wav";
     S_StartSound(org, 0, 0, S_RegisterSound(sound_path), 1, ATTN_NORM, 0);
 
-    // 1. Central fireball core
-    int fire_count = is_grenade ? 18 : 28;
-    for (i = 0; i < fire_count; i++) {
-        p = CL_AllocParticle();
-        if (!p)
-            break;
-        p->time = cl.time;
-        p->color = -1;
-        p->rgba.u32 = MakeColor(255, 150 + (Q_rand() & 80), 20, 255);
-        p->scale = 2.4f + frand() * (is_grenade ? 1.4f : 2.2f);
-        p->alpha = 1.0f;
-        p->alphavel = -1.0f / (0.35f + frand() * 0.25f);
-        for (j = 0; j < 3; j++) {
-            p->org[j] = org[j] + crand() * 6.0f;
-            p->vel[j] = crand() * (is_grenade ? 55.0f : 75.0f);
+    // 1. Overlapping animated 4x4 Kingpin fireball sprites
+    bool has_fireball_sprites = (cl_img_explode1 != 0 || cl_img_explode2 != 0);
+    if (has_fireball_sprites) {
+        vec3_t blast_pos, drift;
+        int clamped_cnt = Q_clip(count > 0 ? count : 15, 1, 30);
+        float size_scale = 1.0f + ((float)clamped_cnt / 30.0f);
+        float rnd_scale = 1.5f + frand();
+        float start_w, end_w, start_h, end_h;
+
+        if (type == TE_CONCUSSION_EXPLOSION_BIG || type == TE_EXPLOSION1_BIG)
+            size_scale *= 1.25f;
+
+        VectorMA(org, has_dir ? 28.0f : 12.0f, normal, blast_pos);
+        VectorScale(normal, (1.5f - normal[2]) * size_scale * 12.8f, drift);
+
+        start_w = rnd_scale * 40.0f;
+        end_w   = rnd_scale * 60.0f * size_scale;
+        start_h = rnd_scale * 48.0f;
+        end_h   = rnd_scale * 72.0f * size_scale;
+
+        if (cl_img_explode2) {
+            CL_SpawnKpFxSprite(cl_img_explode2, RF_KP_ADDITIVE | RF_KP_SHEET_4X4,
+                               blast_pos, drift, 0.7f + frand() * 0.25f,
+                               1.0f, 0.85f, start_w, end_w, start_h, end_h, 0, 16);
         }
-        VectorClear(p->accel);
-        p->accel[2] = 10.0f;
+        if (cl_img_explode1) {
+            CL_SpawnKpFxSprite(cl_img_explode1, RF_KP_ADDITIVE | RF_KP_SHEET_4X4,
+                               blast_pos, drift, 1.0f + frand() * 0.25f,
+                               1.0f, 0.85f, start_w, end_w, start_h, end_h, 0, 14);
+        }
+
+        // Concussion blast bright corona flash
+        if (is_concussion && cl_img_corona_b) {
+            vec3_t flash_pos;
+            VectorMA(org, 16.0f, normal, flash_pos);
+            if (Distance(cl.refdef.vieworg, flash_pos) > 128.0f) {
+                trace_t tr;
+                CL_Trace(&tr, cl.refdef.vieworg, flash_pos, vec3_origin, vec3_origin, MASK_SOLID);
+                if (!tr.startsolid && tr.fraction == 1.0f) {
+                    CL_SpawnKpFxSprite(cl_img_corona_b, RF_KP_ADDITIVE,
+                                       flash_pos, vec3_origin, 0.3f,
+                                       1.0f, 0.0f, 200.0f, 500.0f, 200.0f, 500.0f, 0, 0);
+                }
+            }
+        }
+    } else {
+        // Particle fireball fallback if sprite assets are unavailable
+        int fire_count = is_grenade ? 18 : 28;
+        for (i = 0; i < fire_count; i++) {
+            p = CL_AllocParticle();
+            if (!p)
+                break;
+            p->time = cl.time;
+            p->color = -1;
+            p->rgba.u32 = MakeColor(255, 150 + (Q_rand() & 80), 20, 255);
+            p->scale = 2.4f + frand() * (is_grenade ? 1.4f : 2.2f);
+            p->alpha = 1.0f;
+            p->alphavel = -1.0f / (0.35f + frand() * 0.25f);
+            for (j = 0; j < 3; j++) {
+                p->org[j] = org[j] + crand() * 6.0f;
+                p->vel[j] = crand() * (is_grenade ? 55.0f : 75.0f);
+            }
+            VectorClear(p->accel);
+            p->accel[2] = 10.0f;
+        }
     }
 
     // 2. Rising dark smoke cloud
-    int smoke_count = is_grenade ? 24 : 36;
+    int smoke_count = has_fireball_sprites ? 14 : (is_grenade ? 24 : 36);
     for (i = 0; i < smoke_count; i++) {
         p = CL_AllocParticle();
         if (!p)
@@ -2205,41 +2343,42 @@ void CL_ExplosionKP(const vec3_t org, int type)
         p->time = cl.time;
         p->color = -1;
         uint8_t c = 40 + (Q_rand() & 40);
-        p->rgba.u32 = MakeColor(c, c, c, 210);
-        p->scale = 2.0f + frand() * 2.0f;
-        p->alpha = 0.85f;
+        p->rgba.u32 = MakeColor(c, c, c, 200);
+        p->scale = 2.2f + frand() * 2.0f;
+        p->alpha = 0.75f;
         p->alphavel = -1.0f / (0.9f + frand() * 0.5f);
         for (j = 0; j < 3; j++) {
-            p->org[j] = org[j] + crand() * 12.0f;
-            p->vel[j] = crand() * 25.0f;
+            p->org[j] = org[j] + crand() * 14.0f;
+            p->vel[j] = crand() * 28.0f;
         }
         p->vel[2] = 20.0f + frand() * 30.0f;
         VectorClear(p->accel);
         p->accel[2] = 30.0f; // thermal rise
     }
 
-    // 3. High-speed radial sparks
-    int spark_count = is_grenade ? 30 : 45;
+    // 3. High-speed directional sparks
+    int spark_count = is_grenade ? 28 : 42;
+    float spark_speed = is_grenade ? 180.0f : 240.0f;
     for (i = 0; i < spark_count; i++) {
         p = CL_AllocParticle();
         if (!p)
             break;
         p->time = cl.time;
         p->color = -1;
-        p->rgba.u32 = MakeColor(255, 200 + (Q_rand() & 55), 50, 255);
-        p->scale = 1.0f;
+        p->rgba.u32 = MakeColor(255, 195 + (Q_rand() & 60), 45, 255);
+        p->scale = 1.1f + frand() * 0.5f;
         p->alpha = 1.0f;
-        p->alphavel = -1.0f / (0.45f + frand() * 0.35f);
+        p->alphavel = -1.0f / (0.5f + frand() * 0.45f);
         for (j = 0; j < 3; j++) {
-            p->org[j] = org[j] + crand() * 4.0f;
-            p->vel[j] = crand() * (is_grenade ? 150.0f : 200.0f);
+            p->org[j] = org[j] + normal[j] * 5.0f + crand() * 4.0f;
+            p->vel[j] = (has_dir ? (normal[j] * 0.65f + crand()) : crand()) * spark_speed;
         }
         VectorClear(p->accel);
-        p->accel[2] = -PARTICLE_GRAVITY * 1.5f;
+        p->accel[2] = -PARTICLE_GRAVITY * 1.8f;
     }
 
     // 4. Shrapnel / debris chunks
-    int debris_count = is_grenade ? 18 : 15;
+    int debris_count = is_grenade ? 14 : 12;
     for (i = 0; i < debris_count; i++) {
         p = CL_AllocParticle();
         if (!p)
@@ -2247,14 +2386,14 @@ void CL_ExplosionKP(const vec3_t org, int type)
         p->time = cl.time;
         p->color = -1;
         p->rgba.u32 = MakeColor(70, 65, 60, 255);
-        p->scale = 1.5f + frand() * 0.8f;
+        p->scale = 1.4f + frand() * 0.7f;
         p->alpha = 1.0f;
         p->alphavel = -1.0f / (0.8f + frand() * 0.4f);
         for (j = 0; j < 3; j++) {
             p->org[j] = org[j] + crand() * 8.0f;
-            p->vel[j] = crand() * 130.0f;
+            p->vel[j] = (has_dir ? (normal[j] * 0.5f + crand()) : crand()) * 130.0f;
         }
-        p->vel[2] = 40.0f + frand() * 100.0f;
+        p->vel[2] += 40.0f + frand() * 90.0f;
         VectorClear(p->accel);
         p->accel[2] = -PARTICLE_GRAVITY * 2.0f;
     }
@@ -2262,7 +2401,7 @@ void CL_ExplosionKP(const vec3_t org, int type)
 
 void CL_RocketExplosionKP(const vec3_t org)
 {
-    CL_ExplosionKP(org, TE_ROCKET_EXPLOSION);
+    CL_ExplosionKP(org, vec3_origin, 20, TE_ROCKET_EXPLOSION);
 }
 
 /**

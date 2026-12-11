@@ -56,6 +56,11 @@ qhandle_t   cl_mod_muzzles[MFLASH_TOTAL];
 qhandle_t   cl_img_flare;
 static qhandle_t    cl_img_bullet;
 static qhandle_t    cl_img_blood;
+qhandle_t   cl_img_explode1;
+qhandle_t   cl_img_explode2;
+qhandle_t   cl_img_corona_b;
+qhandle_t   cl_img_fthrow_blue;
+qhandle_t   cl_img_smoke_sm;
 
 static cvar_t   *cl_muzzleflashes;
 static cvar_t   *cl_hit_markers;
@@ -533,6 +538,11 @@ void CL_RegisterTEntModels(void)
     cl_img_flare = R_RegisterImage("misc/flare.tga", IT_SPRITE, IF_DEFAULT_FLARE);
     cl_img_bullet = R_RegisterImage("sprites/bullet1.tga", IT_SPRITE, IF_OPTIONAL);
     cl_img_blood = R_RegisterImage("sprites/bld_pl.tga", IT_SPRITE, IF_OPTIONAL);
+    cl_img_explode1 = R_RegisterImage("sprites/explode/explode1.tga", IT_SPRITE, IF_OPTIONAL);
+    cl_img_explode2 = R_RegisterImage("sprites/explode/explode2.tga", IT_SPRITE, IF_OPTIONAL);
+    cl_img_corona_b = R_RegisterImage("sprites/corona_b.tga", IT_SPRITE, IF_OPTIONAL);
+    cl_img_fthrow_blue = R_RegisterImage("sprites/fthrow_blue4.tga", IT_SPRITE, IF_OPTIONAL);
+    cl_img_smoke_sm = R_RegisterImage("sprites/smoke_sm.tga", IT_SPRITE, IF_OPTIONAL);
 
     // check for remaster powerscreen model (ugly!)
     len = FS_LoadFile("models/items/armor/effect/tris.md2", &data);
@@ -630,6 +640,121 @@ static void CL_AddSurfaceDecals(void)
                     : 1.0f;
 
         V_AddEntity(&ent);
+    }
+}
+
+/*
+==============================================================
+
+KINGPIN FX SPRITE POOL
+
+==============================================================
+*/
+
+#define MAX_KP_FX_SPRITES   512
+
+typedef struct {
+    qhandle_t   skin;
+    uint64_t    flags;
+    vec3_t      origin;
+    vec3_t      vel;
+    int         start_time;
+    float       lifetime;
+    float       start_alpha;
+    float       end_alpha;
+    float       start_w;
+    float       end_w;
+    float       start_h;
+    float       end_h;
+    int         start_frame;
+    int         max_frame;
+    int         flip;
+} kp_fx_sprite_t;
+
+static kp_fx_sprite_t   cl_kp_fx_sprites[MAX_KP_FX_SPRITES];
+static int              cl_kp_fx_sprite_head;
+
+static void CL_ClearKpFxSprites(void)
+{
+    memset(cl_kp_fx_sprites, 0, sizeof(cl_kp_fx_sprites));
+    cl_kp_fx_sprite_head = 0;
+}
+
+void CL_SpawnKpFxSprite(qhandle_t skin, uint64_t flags,
+                        const vec3_t org, const vec3_t vel,
+                        float lifetime, float start_alpha, float end_alpha,
+                        float start_w, float end_w,
+                        float start_h, float end_h,
+                        int start_frame, int max_frame)
+{
+    if (!skin || lifetime <= 0.0f)
+        return;
+
+    kp_fx_sprite_t *s = &cl_kp_fx_sprites[cl_kp_fx_sprite_head];
+    cl_kp_fx_sprite_head = (cl_kp_fx_sprite_head + 1) % MAX_KP_FX_SPRITES;
+
+    s->skin = skin;
+    s->flags = flags | RF_KP_FX_SPRITE | RF_TRANSLUCENT;
+    VectorCopy(org, s->origin);
+    if (vel)
+        VectorCopy(vel, s->vel);
+    else
+        VectorClear(s->vel);
+    s->start_time = cl.time;
+    s->lifetime = lifetime;
+    s->start_alpha = start_alpha;
+    s->end_alpha = end_alpha;
+    s->start_w = start_w;
+    s->end_w = end_w;
+    s->start_h = start_h;
+    s->end_h = end_h;
+    s->start_frame = start_frame;
+    s->max_frame = max_frame;
+    s->flip = Q_rand() & 1;
+}
+
+static void CL_AddKpFxSprites(void)
+{
+    entity_t ent;
+
+    for (int i = 0; i < MAX_KP_FX_SPRITES; i++) {
+        kp_fx_sprite_t *s = &cl_kp_fx_sprites[i];
+        float age, frac;
+
+        if (!s->skin)
+            continue;
+
+        age = (cl.time - s->start_time) * 0.001f;
+        if (age < 0.0f || age >= s->lifetime) {
+            s->skin = 0;
+            continue;
+        }
+
+        frac = age / s->lifetime;
+
+        memset(&ent, 0, sizeof(ent));
+        ent.skin = s->skin;
+        ent.flags = s->flags;
+        ent.skinnum = s->flip;
+        VectorMA(s->origin, age, s->vel, ent.origin);
+        ent.scale = s->start_w + (s->end_w - s->start_w) * frac;
+        ent.oldorigin[0] = s->start_h + (s->end_h - s->start_h) * frac;
+        ent.alpha = s->start_alpha + (s->end_alpha - s->start_alpha) * frac;
+
+        if (s->flags & RF_KP_SHEET_4X4) {
+            int max_f = (s->max_frame > 0) ? s->max_frame : 16;
+            int start_f = Q_clip(s->start_frame, 0, max_f - 1);
+            int span = max_f - start_f;
+            int f = start_f + (int)(frac * (float)span);
+            if (f >= max_f) {
+                s->skin = 0;
+                continue;
+            }
+            ent.frame = (unsigned)f;
+        }
+
+        if (ent.alpha > 0.01f)
+            V_AddEntity(&ent);
     }
 }
 
@@ -1708,7 +1833,7 @@ void CL_ParseTEnt(void)
     case TE_GRENADE_EXPLOSION:
     case TE_GRENADE_EXPLOSION_WATER:
         if (cls.serverProtocol == PROTOCOL_VERSION_KINGPIN) {
-            CL_ExplosionKP(te.pos1, te.type);
+            CL_ExplosionKP(te.pos1, vec3_origin, 0, te.type);
             break;
         }
         ex = CL_PlainExplosion();
@@ -1732,7 +1857,7 @@ void CL_ParseTEnt(void)
     case TE_EXPLOSION2:
     case TE_EXPLOSION2_NL:
         if (cls.serverProtocol == PROTOCOL_VERSION_KINGPIN) {
-            CL_ExplosionKP(te.pos1, te.type);
+            CL_ExplosionKP(te.pos1, vec3_origin, 0, te.type);
             break;
         }
         ex = CL_PlainExplosion();
@@ -1750,7 +1875,7 @@ void CL_ParseTEnt(void)
     case TE_CONCUSSION_EXPLOSION_WATER:
     case TE_CONCUSSION_EXPLOSION_BIG:
         if (cls.serverProtocol == PROTOCOL_VERSION_KINGPIN) {
-            CL_ExplosionKP(te.pos1, te.type);
+            CL_ExplosionKP(te.pos1, te.dir, te.count, te.type);
             break;
         }
         ex = CL_PlainExplosion();
@@ -1773,7 +1898,7 @@ void CL_ParseTEnt(void)
     case TE_EXPLOSION1_NL:
     case TE_PLASMA_EXPLOSION:
         if (cls.serverProtocol == PROTOCOL_VERSION_KINGPIN) {
-            CL_ExplosionKP(te.pos1, te.type);
+            CL_ExplosionKP(te.pos1, te.dir, te.count, te.type);
             break;
         }
         ex = CL_PlainExplosion();
@@ -1785,7 +1910,7 @@ void CL_ParseTEnt(void)
 
     case TE_EXPLOSION1_NP:
         if (cls.serverProtocol == PROTOCOL_VERSION_KINGPIN) {
-            CL_ExplosionKP(te.pos1, te.type);
+            CL_ExplosionKP(te.pos1, te.dir, te.count, te.type);
             break;
         }
         CL_PlainExplosion();
@@ -1794,7 +1919,7 @@ void CL_ParseTEnt(void)
 
     case TE_EXPLOSION1_BIG:
         if (cls.serverProtocol == PROTOCOL_VERSION_KINGPIN) {
-            CL_ExplosionKP(te.pos1, te.type);
+            CL_ExplosionKP(te.pos1, te.dir, te.count, te.type);
             break;
         }
         ex = CL_PlainExplosion();
@@ -2031,6 +2156,8 @@ void CL_AddTEnts(void)
     CL_ProcessSustain();
     CL_AddLasers();
     CL_AddSurfaceDecals();
+    CL_AddKpFxSprites();
+    CL_AddFlameStreams();
 }
 
 /*
@@ -2045,6 +2172,8 @@ void CL_ClearTEnts(void)
     CL_ClearLasers();
     CL_ClearSustains();
     CL_ClearSurfaceDecals();
+    CL_ClearKpFxSprites();
+    CL_ClearFlameStreams();
 }
 
 void CL_InitTEnts(void)

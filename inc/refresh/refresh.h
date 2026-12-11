@@ -34,6 +34,10 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #define RF_KP_REFL_MAP      BIT_ULL(34)
 #define RF_KP_DIMLIGHT      BIT_ULL(35)
 #define RF_KP_SURFACE_DECAL BIT_ULL(36)
+#define RF_KP_FX_SPRITE     BIT_ULL(37)
+#define RF_KP_ADDITIVE      BIT_ULL(38)
+#define RF_KP_SHEET_4X4     BIT_ULL(39)
+#define RF_KP_ORIENTED_QUAD BIT_ULL(40)
 
 #define RF_SHELL_MASK_KP    (RF_SHELL_RED | RF_SHELL_GREEN | RF_SHELL_BLUE)
 #define RF_SHELL_MASK       (RF_SHELL_RED | RF_SHELL_GREEN | RF_SHELL_BLUE | \

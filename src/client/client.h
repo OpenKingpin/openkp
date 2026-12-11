@@ -969,7 +969,7 @@ void CL_MuzzleFlash3(void);
 void CL_AddScreenShake(float intensity, int duration);
 void CL_RocketTrailKP(centity_t *cent, const vec3_t end);
 void CL_GrenadeTrailKP(centity_t *cent, const vec3_t end);
-void CL_ExplosionKP(const vec3_t org, int type);
+void CL_ExplosionKP(const vec3_t org, const vec3_t dir, int count, int type);
 void CL_RocketExplosionKP(const vec3_t org);
 void CL_BulletImpactKP(const vec3_t pos, const vec3_t dir, int type);
 void CL_BloodSpurtKP(const vec3_t pos, const vec3_t dir);
@@ -1019,9 +1019,24 @@ void CL_TeleporterParticles2(const vec3_t org);
 void CL_HologramParticles(const vec3_t org);
 void CL_BarrelExplodingParticles(const vec3_t org);
 void CL_FlameEffects(const centity_t *cent, const entity_t *ent);
+void CL_AddFlameStreams(void);
+void CL_ClearFlameStreams(void);
 void CL_FlamePilotViewEffect(void);
 void CL_FlamePilotEntityEffect(const centity_t *cent, const entity_t *ent);
 void CL_BurningBodyEffects(const centity_t *cent, const entity_t *ent);
+
+extern qhandle_t    cl_img_explode1;
+extern qhandle_t    cl_img_explode2;
+extern qhandle_t    cl_img_corona_b;
+extern qhandle_t    cl_img_fthrow_blue;
+extern qhandle_t    cl_img_smoke_sm;
+
+void CL_SpawnKpFxSprite(qhandle_t skin, uint64_t flags,
+                        const vec3_t org, const vec3_t vel,
+                        float lifetime, float start_alpha, float end_alpha,
+                        float start_w, float end_w,
+                        float start_h, float end_h,
+                        int start_frame, int max_frame);
 
 
 //

@@ -476,6 +476,89 @@ static void GL_DrawSurfaceDecal(void)
     GL_UnlockArrays();
 }
 
+static void GL_DrawKpFxSprite(void)
+{
+    const entity_t *e = glr.ent;
+    const image_t *image = IMG_ForHandle(e->skin);
+    const float alpha = (e->flags & RF_TRANSLUCENT) ? e->alpha : 1.0f;
+    const float half_w = (e->scale > 0.0f ? e->scale : 16.0f) * 0.5f;
+    const float half_h = (e->oldorigin[0] > 0.0f ? e->oldorigin[0] : (half_w * 2.0f)) * 0.5f;
+    glStateBits_t bits = GLS_DEPTHMASK_FALSE | glr.fog_bits;
+    vec3_t left_v, right_v, down_v, up_v;
+    float u0 = 0.0f, u1 = 1.0f, v0 = 0.0f, v1 = 1.0f;
+
+    if (!image || image == R_NOTEXTURE || alpha <= 0.0f)
+        return;
+
+    bits |= (e->flags & RF_KP_ADDITIVE) ? GLS_BLEND_ADD : GLS_BLEND_BLEND;
+    if (e->flags & RF_KP_ORIENTED_QUAD)
+        bits |= GLS_CULL_DISABLE;
+
+    if (e->flags & RF_KP_SHEET_4X4) {
+        unsigned cell = e->frame & 15;
+        u0 = (float)(cell & 3) * 0.25f;
+        u1 = u0 + 0.25f;
+        v0 = (float)(cell >> 2) * 0.25f;
+        v1 = v0 + 0.25f;
+    }
+
+    if (e->skinnum & 1) {
+        float tmp = u0;
+        u0 = u1;
+        u1 = tmp;
+    }
+
+    if (e->flags & RF_KP_ORIENTED_QUAD) {
+        vec3_t forward, right, up;
+        AngleVectors(e->angles, forward, right, up);
+        VectorScale(forward, -half_w, left_v);
+        VectorScale(forward,  half_w, right_v);
+        VectorScale(up,      -half_h, down_v);
+        VectorScale(up,       half_h, up_v);
+    } else {
+        VectorScale(glr.viewaxis[1],  half_w, left_v);
+        VectorScale(glr.viewaxis[1], -half_w, right_v);
+        VectorScale(glr.viewaxis[2], -half_h, down_v);
+        VectorScale(glr.viewaxis[2],  half_h, up_v);
+    }
+
+    GL_LoadMatrix(glr.viewmatrix);
+    GL_LoadUniforms();
+    GL_BindTexture(TMU_TEXTURE, image->texnum);
+    GL_BindArrays(VA_SPRITE);
+    GL_StateBits(bits);
+    GL_ArrayBits(GLA_VERTEX | GLA_TC);
+
+    if (e->rgba.u32) {
+        GL_Color(e->rgba.u8[0] * (1.0f / 255.0f),
+                 e->rgba.u8[1] * (1.0f / 255.0f),
+                 e->rgba.u8[2] * (1.0f / 255.0f),
+                 alpha);
+    } else {
+        GL_Color(1.0f, 1.0f, 1.0f, alpha);
+    }
+
+    if (e->flags & RF_DEPTHHACK)
+        GL_DepthRange(0.0f, 0.25f);
+
+    VectorAdd3(e->origin, down_v, left_v,  tess.vertices);
+    VectorAdd3(e->origin, up_v,   left_v,  tess.vertices +  5);
+    VectorAdd3(e->origin, down_v, right_v, tess.vertices + 10);
+    VectorAdd3(e->origin, up_v,   right_v, tess.vertices + 15);
+
+    tess.vertices[ 3] = u0; tess.vertices[ 4] = v1;
+    tess.vertices[ 8] = u0; tess.vertices[ 9] = v0;
+    tess.vertices[13] = u1; tess.vertices[14] = v1;
+    tess.vertices[18] = u1; tess.vertices[19] = v0;
+
+    GL_LockArrays(4);
+    qglDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    GL_UnlockArrays();
+
+    if (e->flags & RF_DEPTHHACK)
+        GL_DepthRange(0.0f, 1.0f);
+}
+
 static void GL_DrawNullModel(void)
 {
     const entity_t *e = glr.ent;
@@ -673,6 +756,12 @@ static void GL_DrawEntities(entity_t *ent)
         // Kingpin surface-aligned decal (bullet holes, blood splats)
         if (ent->flags & RF_KP_SURFACE_DECAL) {
             GL_DrawSurfaceDecal();
+            continue;
+        }
+
+        // Kingpin FX billboard / oriented sprite (explosions, rocket exhaust, flame jet)
+        if (ent->flags & RF_KP_FX_SPRITE) {
+            GL_DrawKpFxSprite();
             continue;
         }
 
@@ -1233,6 +1322,7 @@ static void GL_Register(void)
 #endif
     gl_cull_nodes = Cvar_Get("gl_cull_nodes", "1", 0);
     gl_cull_models = Cvar_Get("gl_cull_models", "1", 0);
+    // Kingpin anti-cheat servers kick for gl_clear != 0 ("see-thru cheat").
     gl_clear = Cvar_Get("gl_clear", "0", 0);
     // Kingpin servers read these. Anything but 0 is a cheat.
     Cvar_Get("r_showbbox", "0", 0);

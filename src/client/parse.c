@@ -941,8 +941,8 @@ static void CL_ParseKingpinTEnt(int type)
     case 49:    // explosion1c
         CL_ReadPos(te.pos1);
         MSG_ReadDir(te.dir);
-        MSG_ReadByte();
-        MSG_ReadByte();
+        te.count = MSG_ReadByte();
+        te.color = MSG_ReadByte();
         te.type = TE_EXPLOSION1;
         break;
 

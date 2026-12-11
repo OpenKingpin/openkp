@@ -77,7 +77,7 @@ V_AddEntity
 */
 void V_AddEntity(const entity_t *ent)
 {
-    if (!ent->model && !(ent->flags & (RF_BEAM | RF_FLARE | RF_KP_SURFACE_DECAL)))
+    if (!ent->model && !(ent->flags & (RF_BEAM | RF_FLARE | RF_KP_SURFACE_DECAL | RF_KP_FX_SPRITE)))
         return;
     if (r_numentities >= MAX_ENTITIES)
         return;

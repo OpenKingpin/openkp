@@ -1420,6 +1420,8 @@ static void CL_AddPacketEntities(void)
                     CL_DiminishingTrail(cent, ent.origin, DT_GRENADE);
                 has_trail = true;
             }
+            if (cls.serverProtocol == PROTOCOL_VERSION_KINGPIN)
+                V_AddLight(ent.origin, 64, 0.9f, 0.8f, 0.8f);
         } else if (effects & EF_FLIES) {
             CL_FlyEffect(cent, ent.origin);
         } else if (effects & EF_BFG) {
@@ -1905,7 +1907,11 @@ void CL_CalcViewValues(void)
     lerp = cl.lerpfrac;
 
     // calculate the origin
-    if (!cls.demo.playback && cl_predict->integer && !(ps->pmove.pm_flags & PMF_NO_PREDICTION)) {
+    int no_pred_flags = PMF_NO_PREDICTION;
+    if (cls.serverProtocol == PROTOCOL_VERSION_KINGPIN)
+        no_pred_flags |= PMF_CHASECAM;
+
+    if (!cls.demo.playback && cl_predict->integer && !(ps->pmove.pm_flags & no_pred_flags)) {
         // use predicted values
         unsigned delta = cls.realtime - cl.predicted_step_time;
         float backlerp = lerp - 1.0f;
@@ -2005,6 +2011,34 @@ void CL_CalcViewValues(void)
     cl.playerEntityAngles[PITCH] = cl.playerEntityAngles[PITCH] / 3;
 
     VectorAdd(cl.refdef.vieworg, viewoffset, cl.refdef.vieworg);
+
+    // Kingpin server-side chasecam traces with a point hull, which can place the
+    // camera inside or within gl_znear of a solid wall (causing Hall of Mirrors
+    // since gl_clear must remain 0 for anti-cheat). Push the camera out along
+    // the view direction toward the chased player when its 4-unit hull hits solid.
+    if (cls.serverProtocol == PROTOCOL_VERSION_KINGPIN && cl.bsp &&
+        (CL_IsChasing() || ps->pmove.pm_type == PM_FREEZE)) {
+        static const vec3_t cam_mins = { -4.0f, -4.0f, -4.0f };
+        static const vec3_t cam_maxs = {  4.0f,  4.0f,  4.0f };
+        trace_t tr;
+
+        CM_BoxTrace(&tr, cl.refdef.vieworg, cl.refdef.vieworg, cam_mins, cam_maxs,
+                    cl.bsp->nodes, MASK_SOLID, cl.csr.extended);
+        if (tr.startsolid || tr.allsolid) {
+            vec3_t probe;
+            for (float d = 8.0f; d <= 64.0f; d += 8.0f) {
+                VectorMA(cl.refdef.vieworg, d, cl.v_forward, probe);
+                CM_BoxTrace(&tr, probe, probe, cam_mins, cam_maxs,
+                            cl.bsp->nodes, MASK_SOLID, cl.csr.extended);
+                if (!tr.startsolid && !tr.allsolid) {
+                    CM_BoxTrace(&tr, probe, cl.refdef.vieworg, cam_mins, cam_maxs,
+                                cl.bsp->nodes, MASK_SOLID, cl.csr.extended);
+                    VectorCopy(tr.endpos, cl.refdef.vieworg);
+                    break;
+                }
+            }
+        }
+    }
 
     VectorCopy(cl.refdef.vieworg, listener_origin);
     VectorCopy(cl.v_forward, listener_forward);

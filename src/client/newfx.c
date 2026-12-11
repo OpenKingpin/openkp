@@ -1045,6 +1045,82 @@ void CL_BarrelExplodingParticles(const vec3_t org)
 
 /*
 ===============
+Kingpin Flamethrower Linked-Node Stream System
+===============
+*/
+
+#define MAX_FLAME_NODES         1024
+#define FLAME_EMIT_INTERVAL_MS  16
+
+typedef struct flame_node_s {
+    vec3_t              org;
+    vec3_t              vel;
+    vec3_t              unitvel;
+    float               age;
+    float               lifetime;
+    float               fadein_time;
+    float               start_w;
+    float               end_w;
+    float               start_h;
+    float               end_h;
+    float               width;
+    float               height;
+    float               alpha;
+    uint32_t            chain_id;
+    bool                hit_wall;
+    struct flame_node_s *next;
+} flame_node_t;
+
+typedef struct {
+    flame_node_t    *head;
+    vec3_t          last_forward;
+    int             last_update_time;
+    int             last_emit_time;
+    uint32_t        chain_id;
+    bool            firing_this_frame;
+    bool            was_firing;
+    bool            is_viewmodel;
+} flame_stream_t;
+
+static flame_node_t     cl_flame_nodes[MAX_FLAME_NODES];
+static flame_node_t     *cl_free_flame_nodes;
+static bool             cl_flame_pool_ready;
+static flame_stream_t   cl_flame_streams[MAX_EDICTS];
+
+void CL_ClearFlameStreams(void)
+{
+    memset(cl_flame_streams, 0, sizeof(cl_flame_streams));
+    memset(cl_flame_nodes, 0, sizeof(cl_flame_nodes));
+
+    cl_free_flame_nodes = &cl_flame_nodes[0];
+    for (int i = 0; i < MAX_FLAME_NODES - 1; i++)
+        cl_flame_nodes[i].next = &cl_flame_nodes[i + 1];
+    cl_flame_nodes[MAX_FLAME_NODES - 1].next = NULL;
+    cl_flame_pool_ready = true;
+}
+
+static flame_node_t *CL_AllocFlameNode(void)
+{
+    if (!cl_flame_pool_ready)
+        CL_ClearFlameStreams();
+
+    flame_node_t *n = cl_free_flame_nodes;
+    if (!n)
+        return NULL;
+
+    cl_free_flame_nodes = n->next;
+    memset(n, 0, sizeof(*n));
+    return n;
+}
+
+static void CL_FreeFlameNode(flame_node_t *n)
+{
+    n->next = cl_free_flame_nodes;
+    cl_free_flame_nodes = n;
+}
+
+/*
+===============
 CL_FlameEffects
 Kingpin protocol 32 flamethrower active weapon fire jet & dynamic lighting.
 Triggered when entity has RF2_FLAMETHROWER or RF2_FLAMESHOOTER.
@@ -1052,17 +1128,30 @@ Triggered when entity has RF2_FLAMETHROWER or RF2_FLAMESHOOTER.
 */
 void CL_FlameEffects(const centity_t *cent, const entity_t *ent)
 {
-    vec3_t forward, right, up;
-    vec3_t muzzle, mid, flame_end;
+    static const vec3_t muzzle_mins = { -2.0f, -2.0f, -4.0f };
+    static const vec3_t muzzle_maxs = {  2.0f,  2.0f,  4.0f };
+
+    vec3_t forward, right, up, angles;
+    vec3_t muzzle, start, end, mid;
     trace_t tr;
-    cparticle_t *p;
-    int i;
-    bool is_firstperson = (cent->current.s.number == cl.frame.clientNum + 1 && !cl.thirdPersonView);
+    int entnum = cent->current.s.number;
+    bool is_firstperson = (entnum == cl.frame.clientNum + 1 && !cl.thirdPersonView);
+    flame_stream_t *stream;
+    float frac, range;
+
+    if (entnum < 0 || entnum >= MAX_EDICTS)
+        return;
+
+    if (!cl_flame_pool_ready)
+        CL_ClearFlameStreams();
+
+    stream = &cl_flame_streams[entnum];
+    stream->firing_this_frame = true;
+    stream->is_viewmodel = is_firstperson;
 
     if (is_firstperson) {
-        VectorCopy(cl.v_forward, forward);
-        VectorCopy(cl.v_right, right);
-        VectorCopy(cl.v_up, up);
+        VectorCopy(cl.refdef.viewangles, angles);
+        AngleVectors(angles, forward, right, up);
 
         float hand_mult = 1.0f;
         if (info_hand && info_hand->integer == 1)
@@ -1071,168 +1160,294 @@ void CL_FlameEffects(const centity_t *cent, const entity_t *ent)
             hand_mult = 0.0f;
 
         VectorCopy(cl.refdef.vieworg, muzzle);
-        VectorMA(muzzle, 18.0f, forward, muzzle);
-        VectorMA(muzzle, hand_mult * 7.0f, right, muzzle);
-        VectorMA(muzzle, -6.0f, up, muzzle);
+        VectorMA(muzzle, 24.0f, forward, muzzle);
+        VectorMA(muzzle, hand_mult * 7.2f, right, muzzle);
+        VectorMA(muzzle, -5.8f, up, muzzle);
     } else if (cent->current.s.modelindex == MODELINDEX_PLAYER) {
-        AngleVectors(ent->angles, forward, right, up);
+        VectorCopy(ent->angles, angles);
+        AngleVectors(angles, forward, right, up);
         VectorCopy(ent->origin, muzzle);
-        // Position at held flamethrower height (waist/chest level: ~32.5 standing, ~16.0 ducking)
-        float z_offset = (cent->maxs[2] > 0 && cent->maxs[2] < 20) ? 16.0f : 32.5f;
+        float z_offset = (cent->maxs[2] > 0 && cent->maxs[2] < 20) ? 16.0f : 30.5f;
         muzzle[2] += z_offset;
         VectorMA(muzzle, 24.0f, forward, muzzle);
         VectorMA(muzzle, 7.0f, right, muzzle);
         VectorMA(muzzle, -5.5f, up, muzzle);
     } else {
-        AngleVectors(ent->angles, forward, right, up);
+        VectorCopy(ent->angles, angles);
+        AngleVectors(angles, forward, right, up);
         VectorCopy(ent->origin, muzzle);
         VectorMA(muzzle, 16.0f, forward, muzzle);
     }
 
-    // Dynamic blue-cyan ignition light at nozzle, transitioning to warm flame mid-stream
-    V_AddLight(muzzle, 150 + (Q_rand() & 31), 0.40f, 0.70f, 1.0f);
-    VectorMA(muzzle, 90.0f, forward, mid);
-    V_AddLight(mid, 180 + (Q_rand() & 31), 1.0f, 0.45f, 0.1f);
+    VectorCopy(forward, stream->last_forward);
 
-    // Trace ahead to check for solid obstacle impact
-    VectorMA(muzzle, 550.0f, forward, flame_end);
-    CL_Trace(&tr, muzzle, flame_end, vec3_origin, vec3_origin, MASK_SOLID);
+    // Trace ahead for solid obstacles or water
+    VectorCopy(muzzle, start);
+    VectorMA(start, 8.0f, up, start);
+    VectorMA(start, 720.0f, forward, end);
+    CL_Trace(&tr, start, end, muzzle_mins, muzzle_maxs, MASK_SOLID | MASK_WATER);
 
-    // If flame strikes a surface, add impact point light and bouncing flame splash
-    if (tr.fraction < 1.0f) {
+    frac = tr.fraction;
+    if (is_firstperson && frac > 0.2f)
+        frac = min(frac + 0.12f, 1.0f);
+    range = frac * 720.0f;
+
+    // Dynamic lighting: cyan-blue nozzle ignition + warm mid-stream glow
+    V_AddLight(muzzle, 140 + (Q_rand() & 31), 0.35f, 0.65f, 1.0f);
+    VectorMA(muzzle, min(90.0f, range * 0.5f), forward, mid);
+    V_AddLight(mid, 180 + (Q_rand() & 31), 1.0f, 0.48f, 0.12f);
+
+    if (tr.fraction < 1.0f && !(tr.contents & MASK_WATER)) {
         vec3_t impact_light;
         VectorMA(tr.endpos, 10.0f, tr.plane.normal, impact_light);
-        V_AddLight(impact_light, 130 + (Q_rand() & 31), 1.0f, 0.50f, 0.15f);
-
-        for (i = 0; i < 2; i++) {
-            p = CL_AllocParticle();
-            if (!p)
-                break;
-
-            p->time = cl.time;
-            p->color = -1;
-            p->rgba.u32 = MakeColor(255, 140 + (Q_rand() & 40), 20, 220);
-            p->scale = 1.6f + frand() * 1.0f;
-
-            VectorCopy(tr.endpos, p->org);
-            VectorMA(p->org, 2.0f, tr.plane.normal, p->org);
-
-            VectorScale(tr.plane.normal, 140.0f + frand() * 80.0f, p->vel);
-            VectorMA(p->vel, crand() * 60.0f, right, p->vel);
-            VectorMA(p->vel, crand() * 60.0f, up, p->vel);
-
-            VectorSet(p->accel, 0, 0, 25.0f);
-            p->alpha = 1.0f;
-            p->alphavel = -1.0f / (0.15f + frand() * 0.15f);
-        }
+        V_AddLight(impact_light, 140 + (Q_rand() & 31), 1.0f, 0.50f, 0.15f);
     }
 
-    // 1. High-heat incandescent blue combustion pilot core at nozzle (sprites/fthrow_blue4.tga)
-    for (i = 0; i < 4; i++) {
-        p = CL_AllocParticle();
-        if (!p)
-            break;
-
-        p->time = cl.time;
-        p->color = -1;
-        if (i < 2) {
-            // Intense bright cyan-blue ignition core
-            p->rgba.u32 = MakeColor(50 + (Q_rand() & 40), 170 + (Q_rand() & 60), 255, 245);
-            p->scale = 1.1f + frand() * 0.4f;
-        } else {
-            // Deep incandescent cobalt blue flame
-            p->rgba.u32 = MakeColor(30 + (Q_rand() & 30), 100 + (Q_rand() & 50), 240, 220);
-            p->scale = 1.4f + frand() * 0.5f;
-        }
-
-        VectorCopy(muzzle, p->org);
-        VectorMA(p->org, frand() * 10.0f, forward, p->org);
-        VectorMA(p->org, crand() * 1.5f, right, p->org);
-        VectorMA(p->org, crand() * 1.5f, up, p->org);
-
-        float speed = 750.0f + frand() * 120.0f;
-        VectorScale(forward, speed, p->vel);
-        VectorMA(p->vel, crand() * 15.0f, right, p->vel);
-        VectorMA(p->vel, crand() * 15.0f, up, p->vel);
-
-        VectorSet(p->accel, 0, 0, 15.0f);
-        p->alpha = 1.0f;
-        p->alphavel = -1.0f / (0.06f + frand() * 0.05f);
+    // Do not ignite underwater right at the nozzle
+    if (range <= 48.0f && (tr.contents & MASK_WATER)) {
+        stream->was_firing = false;
+        return;
     }
 
-    // 2. Main churning flame stream (rich golden yellow to fiery orange and red)
-    float max_spawn_offset = tr.fraction * 240.0f;
-    for (i = 0; i < 5; i++) {
-        p = CL_AllocParticle();
-        if (!p)
-            break;
-
-        p->time = cl.time;
-        p->color = -1;
-        int r_pick = Q_rand() % 4;
-        if (r_pick == 0) {
-            // Intense bright yellow-orange core
-            p->rgba.u32 = MakeColor(255, 215 + (Q_rand() & 25), 45 + (Q_rand() & 25), 240);
-        } else if (r_pick == 1 || r_pick == 2) {
-            // Roaring fiery orange
-            p->rgba.u32 = MakeColor(255, 140 + (Q_rand() & 40), 20 + (Q_rand() & 15), 220);
-        } else {
-            // Deep incandescent crimson flame
-            p->rgba.u32 = MakeColor(230, 60 + (Q_rand() & 35), 10, 200);
-        }
-
-        p->scale = 1.5f + frand() * 1.4f;
-
-        float offset = frand() * max_spawn_offset;
-        VectorCopy(muzzle, p->org);
-        VectorMA(p->org, offset, forward, p->org);
-        VectorMA(p->org, crand() * 3.5f, right, p->org);
-        VectorMA(p->org, crand() * 3.5f, up, p->org);
-
-        float speed = 720.0f + frand() * 180.0f;
-        VectorScale(forward, speed, p->vel);
-        VectorMA(p->vel, crand() * 30.0f, right, p->vel);
-        VectorMA(p->vel, crand() * 30.0f, up, p->vel);
-
-        // Buoyancy: flames billow and rise slightly as they expand
-        VectorSet(p->accel, 0, 0, 35.0f + frand() * 25.0f);
-
-        p->alpha = 1.0f;
-        p->alphavel = -1.0f / (0.28f + frand() * 0.20f);
+    if (!stream->was_firing) {
+        stream->chain_id++;
+        stream->was_firing = true;
+        stream->last_update_time = cl.time;
     }
 
-    // 3. Wispy glowing embers & soft translucent warm smoke (tail dissipation)
-    if (frand() > 0.35f) {
-        p = CL_AllocParticle();
-        if (p) {
-            p->time = cl.time;
-            p->color = -1;
+    // Emit a new flame node along the jet
+    if (!stream->head || cl.time < stream->last_emit_time ||
+        (cl.time - stream->last_emit_time) >= FLAME_EMIT_INTERVAL_MS) {
+        flame_node_t *node = CL_AllocFlameNode();
+        if (node) {
+            vec3_t spawn_org;
+            float rnd_scale = 0.7f + frand() * 0.6f;
+            float start_sz = 16.0f * (rnd_scale + 1.0f) * 0.5f;
 
-            if (Q_rand() & 1) {
-                // Soft translucent warm dark smoke
-                p->rgba.u32 = MakeColor(65, 55, 50, 60);
-                p->scale = 2.4f + frand() * 1.2f;
-                p->alpha = 0.55f;
-            } else {
-                // Glowing dying ember
-                p->rgba.u32 = MakeColor(180 + (Q_rand() & 30), 45, 12, 130);
-                p->scale = 1.4f + frand() * 0.8f;
-                p->alpha = 0.75f;
+            VectorCopy(muzzle, spawn_org);
+            if (is_firstperson) {
+                float hand_mult = (info_hand && info_hand->integer == 1) ? -1.0f :
+                                  (info_hand && info_hand->integer == 2) ? 0.0f : 1.0f;
+                VectorMA(spawn_org, hand_mult * 4.0f, right, spawn_org);
             }
 
-            float offset = 55.0f + frand() * (max_spawn_offset > 60.0f ? max_spawn_offset - 55.0f : 10.0f);
-            VectorCopy(muzzle, p->org);
-            VectorMA(p->org, offset, forward, p->org);
-            VectorMA(p->org, crand() * 8.0f, right, p->org);
-            VectorMA(p->org, crand() * 8.0f, up, p->org);
+            VectorCopy(spawn_org, node->org);
+            VectorScale(forward, 900.0f, node->vel);
+            VectorCopy(forward, node->unitvel);
 
-            float speed = 250.0f + frand() * 120.0f;
-            VectorScale(forward, speed, p->vel);
-            VectorMA(p->vel, crand() * 20.0f, right, p->vel);
-            VectorMA(p->vel, 25.0f + frand() * 20.0f, up, p->vel);
+            node->start_w = start_sz;
+            node->start_h = start_sz;
+            node->end_w = 300.0f * rnd_scale;
+            node->end_h = 223.0f * rnd_scale;
+            node->width = start_sz;
+            node->height = start_sz;
+            node->lifetime = 0.8f;
+            node->fadein_time = 0.117f;
+            node->age = 0.0f;
+            node->alpha = 1.0f;
+            node->chain_id = stream->chain_id;
+            node->hit_wall = false;
 
-            VectorSet(p->accel, 0, 0, 25.0f);
-            p->alphavel = -1.0f / (0.38f + frand() * 0.22f);
+            node->next = stream->head;
+            stream->head = node;
+            stream->last_emit_time = cl.time;
+        }
+    }
+
+    // Volumetric radial blue ignition cone projecting forward from the nozzle
+    if (cl_img_fthrow_blue && range > 48.0f) {
+        vec3_t cone_org, fin_ang;
+        float cone_w = min(56.0f, range * 0.6f);
+        float cone_h = 14.0f;
+        uint64_t cone_flags = RF_KP_FX_SPRITE | RF_KP_ADDITIVE | RF_KP_ORIENTED_QUAD | RF_TRANSLUCENT;
+
+        VectorMA(muzzle, cone_w * 0.5f, forward, cone_org);
+
+        VectorCopy(angles, fin_ang);
+        fin_ang[ROLL] += 23.0f - (float)(Q_rand() % 6);
+
+        for (float roll = -90.0f; roll < 90.0f; roll += 22.5f) {
+            entity_t fin = { 0 };
+            fin.skin = cl_img_fthrow_blue;
+            fin.flags = cone_flags;
+            VectorCopy(cone_org, fin.origin);
+            VectorCopy(fin_ang, fin.angles);
+            fin.angles[ROLL] += roll;
+            fin.scale = cone_w;
+            fin.oldorigin[0] = cone_h;
+            fin.alpha = 0.25f;
+            V_AddEntity(&fin);
+        }
+    }
+}
+
+/*
+===============
+CL_AddFlameStreams
+Advances and renders all active Kingpin flamethrower chains (including streams
+continuing to billow and burn out after the trigger is released).
+===============
+*/
+void CL_AddFlameStreams(void)
+{
+    static const vec3_t junc_mins = { -16.0f, -16.0f, -16.0f };
+    static const vec3_t junc_maxs = {  16.0f,  16.0f,  16.0f };
+
+    if (!cl_flame_pool_ready)
+        return;
+
+    for (int e = 0; e < MAX_EDICTS; e++) {
+        flame_stream_t *stream = &cl_flame_streams[e];
+        float dt;
+
+        if (!stream->firing_this_frame)
+            stream->was_firing = false;
+        stream->firing_this_frame = false;
+
+        if (!stream->head)
+            continue;
+
+        if (stream->last_update_time <= 0 || cl.time < stream->last_update_time)
+            dt = 0.016f;
+        else
+            dt = Q_clipf((cl.time - stream->last_update_time) * 0.001f, 0.0f, 0.1f);
+        stream->last_update_time = cl.time;
+
+        // 1. Advance physics, wall-clip/slide, and prune expired nodes
+        flame_node_t **pp = &stream->head;
+        while (*pp) {
+            flame_node_t *node = *pp;
+            vec3_t oldorg;
+            trace_t tr;
+
+            VectorCopy(node->org, oldorg);
+
+            if (node->age < node->fadein_time) {
+                float step = stream->is_viewmodel ? node->fadein_time : (node->fadein_time * 0.5f);
+                node->age = node->fadein_time;
+                VectorMA(node->org, step, node->vel, node->org);
+            } else {
+                node->age += dt;
+                VectorMA(node->org, dt, node->vel, node->org);
+            }
+
+            if (node->age >= node->lifetime) {
+                *pp = node->next;
+                CL_FreeFlameNode(node);
+                continue;
+            }
+
+            CL_Trace(&tr, oldorg, node->org, junc_mins, junc_maxs, MASK_SOLID);
+            if (tr.fraction < 1.0f && !tr.startsolid) {
+                float backoff = DotProduct(node->vel, tr.plane.normal);
+                VectorCopy(tr.endpos, node->org);
+                VectorMA(node->vel, -backoff, tr.plane.normal, node->vel);
+                VectorCopy(node->vel, node->unitvel);
+                VectorNormalize(node->unitvel);
+
+                if (!node->hit_wall) {
+                    VectorScale(node->vel, 0.5f, node->vel);
+                    node->end_w = (node->width < node->end_w) ? (node->end_w * 0.75f) : node->width;
+                    node->end_h = (node->height < node->end_h) ? (node->end_h * 0.75f) : node->height;
+                    node->hit_wall = true;
+                }
+            }
+
+            float life_frac = node->age / node->lifetime;
+            node->alpha = 1.5f * (1.0f - life_frac);
+
+            if (life_frac < 0.15f) {
+                node->width = node->start_w;
+                node->height = node->start_h;
+            } else if (life_frac > 0.70f) {
+                float half = node->lifetime * 0.5f;
+                float shrink = (node->age - half) * (dt * 0.7f) / half;
+                node->width  = max(1.0f, node->width  - (node->end_w - node->start_w) * shrink);
+                node->height = max(1.0f, node->height - (node->end_h - node->start_h) * shrink);
+            } else {
+                float grow = (life_frac - 0.15f) / 0.55f;
+                node->width  = node->start_w + (node->end_w - node->start_w) * grow;
+                node->height = node->start_h + (node->end_h - node->start_h) * grow;
+            }
+
+            pp = &node->next;
+        }
+
+        // 2. Render billboard chain between consecutive nodes in the same burst
+        for (flame_node_t *curr = stream->head; curr && curr->next; curr = curr->next) {
+            flame_node_t *next = curr->next;
+            vec3_t dir, to_view;
+            float dist, dot, step, life_frac;
+            int frame;
+
+            if (curr->chain_id != next->chain_id || next->alpha <= 0.0f)
+                continue;
+
+            life_frac = curr->age / curr->lifetime;
+            frame = (int)(life_frac * 16.0f);
+            if (frame < 0 || frame >= 14)
+                continue;
+
+            VectorSubtract(next->org, curr->org, dir);
+            dist = VectorNormalize(dir);
+            if (dist > 128.0f || DotProduct(next->unitvel, curr->unitvel) <= 0.2f)
+                dist = 1.0f;
+
+            VectorSubtract(curr->org, cl.refdef.vieworg, to_view);
+            VectorNormalize(to_view);
+            VectorAdd(to_view, stream->last_forward, to_view);
+            VectorNormalize(to_view);
+            dot = fabsf(DotProduct(dir, to_view));
+
+            step = (dot * dot * dot * 0.7f + 0.3f) *
+                   (curr->width + (next->width - curr->width) * life_frac) * 1.2f;
+            if (stream->is_viewmodel) {
+                if (curr->width < 64.0f)
+                    step *= (curr->width * (1.0f / 64.0f) + 1.0f) * 0.5f;
+            } else {
+                step *= 0.5f;
+            }
+            if (step < curr->width * 0.1f)
+                step = max(1.0f, curr->width * 0.1f);
+            if (dist / step > 16.0f)
+                step = dist / 16.0f;
+
+            for (float t = 0.0f; t < dist; t += step) {
+                vec3_t pos;
+                float seg_frac = (dist > 0.0f) ? (t / dist) : 0.0f;
+                float w = curr->width + (next->width - curr->width) * seg_frac;
+                float h = (curr->height + (next->height - curr->height) * seg_frac) * 1.4f;
+
+                VectorMA(curr->org, t, dir, pos);
+                pos[2] += life_frac * 64.0f;
+                if (!stream->is_viewmodel)
+                    pos[2] -= 8.0f;
+
+                if (cl_img_explode1) {
+                    entity_t spr = { 0 };
+                    spr.skin = cl_img_explode1;
+                    spr.flags = RF_KP_FX_SPRITE | RF_KP_ADDITIVE | RF_KP_SHEET_4X4 | RF_TRANSLUCENT;
+                    spr.frame = (unsigned)frame;
+                    VectorCopy(pos, spr.origin);
+                    spr.scale = w;
+                    spr.oldorigin[0] = h;
+                    spr.alpha = 1.0f;
+                    V_AddEntity(&spr);
+                } else {
+                    cparticle_t *p = CL_AllocParticle();
+                    if (p) {
+                        p->time = cl.time;
+                        p->color = -1;
+                        p->rgba.u32 = MakeColor(255, 160, 30, 220);
+                        p->scale = max(1.5f, w * 0.05f);
+                        VectorCopy(pos, p->org);
+                        VectorClear(p->vel);
+                        VectorSet(p->accel, 0, 0, 20.0f);
+                        p->alpha = 1.0f - life_frac;
+                        p->alphavel = -8.0f;
+                    }
+                }
+            }
         }
     }
 }
@@ -1267,7 +1482,21 @@ void CL_FlamePilotViewEffect(void)
     // Subtle blue pilot flicker light
     V_AddLight(muzzle, 35.0f + (Q_rand() & 15), 0.25f, 0.55f, 1.0f);
 
-    // Spawn 1-2 small dancing blue flame particles
+    if (cl_img_fthrow_blue) {
+        entity_t pilot = { 0 };
+        float jitter = 0.85f + frand() * 0.3f;
+        pilot.skin = cl_img_fthrow_blue;
+        pilot.flags = RF_KP_FX_SPRITE | RF_KP_ADDITIVE | RF_DEPTHHACK | RF_TRANSLUCENT;
+        VectorCopy(muzzle, pilot.origin);
+        pilot.origin[2] += 0.5f + frand() * 0.5f;
+        pilot.scale = 3.2f * jitter;
+        pilot.oldorigin[0] = 4.5f * jitter;
+        pilot.alpha = 0.75f + frand() * 0.2f;
+        V_AddEntity(&pilot);
+        return;
+    }
+
+    // Particle fallback if sprites/fthrow_blue4.tga is unavailable
     for (int i = 0; i < 2; i++) {
         p = CL_AllocParticle();
         if (!p)
@@ -1276,11 +1505,9 @@ void CL_FlamePilotViewEffect(void)
         p->time = cl.time;
         p->color = -1;
         if (i == 0) {
-            // Bright electric cyan-blue core
             p->rgba.u32 = MakeColor(60 + (Q_rand() & 30), 180 + (Q_rand() & 40), 255, 235);
             p->scale = 0.35f + frand() * 0.15f;
         } else {
-            // Soft blue flame tip
             p->rgba.u32 = MakeColor(30 + (Q_rand() & 20), 110 + (Q_rand() & 30), 240, 180);
             p->scale = 0.45f + frand() * 0.20f;
         }
@@ -1290,7 +1517,6 @@ void CL_FlamePilotViewEffect(void)
         VectorMA(p->org, crand() * 0.8f, right, p->org);
         VectorMA(p->org, crand() * 0.8f, up, p->org);
 
-        // Gentle puff and upward thermal draft
         VectorScale(forward, 15.0f + frand() * 10.0f, p->vel);
         VectorMA(p->vel, crand() * 5.0f, right, p->vel);
         p->vel[2] += 20.0f + frand() * 12.0f;
@@ -1325,6 +1551,19 @@ void CL_FlamePilotEntityEffect(const centity_t *cent, const entity_t *ent)
     VectorMA(muzzle, -5.5f, up, muzzle);
 
     V_AddLight(muzzle, 30.0f + (Q_rand() & 15), 0.2f, 0.5f, 0.9f);
+
+    if (cl_img_fthrow_blue) {
+        entity_t pilot = { 0 };
+        float jitter = 0.85f + frand() * 0.3f;
+        pilot.skin = cl_img_fthrow_blue;
+        pilot.flags = RF_KP_FX_SPRITE | RF_KP_ADDITIVE | RF_TRANSLUCENT;
+        VectorCopy(muzzle, pilot.origin);
+        pilot.scale = 4.0f * jitter;
+        pilot.oldorigin[0] = 5.5f * jitter;
+        pilot.alpha = 0.7f + frand() * 0.2f;
+        V_AddEntity(&pilot);
+        return;
+    }
 
     p = CL_AllocParticle();
     if (!p)
