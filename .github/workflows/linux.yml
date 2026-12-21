@@ -22,6 +22,7 @@ env:
   MESON_ARGS_LINUX: >-
     -Dwindows-crash-dumps=disabled
     -Dwrap_mode=nofallback
+    -Dref-vulkan=true
 
 jobs:
   linux:
@@ -35,7 +36,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y meson libsdl2-dev libopenal-dev           libpng-dev libjpeg-dev zlib1g-dev mesa-common-dev           libcurl4-gnutls-dev libx11-dev libxi-dev           libwayland-dev wayland-protocols libdecor-0-dev
+          sudo apt-get install -y meson libsdl2-dev libopenal-dev libpng-dev libjpeg-dev zlib1g-dev mesa-common-dev libcurl4-gnutls-dev libx11-dev libxi-dev libwayland-dev wayland-protocols libdecor-0-dev libvulkan-dev glslang-tools
 
       - name: Build
         run: |
