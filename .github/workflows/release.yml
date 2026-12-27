@@ -2,7 +2,6 @@ name: Release & Nightly Builds
 
 on:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
 
@@ -77,13 +76,14 @@ jobs:
           sudo apt-get install -y meson ninja-build libsdl2-dev libopenal-dev \
             libpng-dev libjpeg-dev zlib1g-dev mesa-common-dev \
             libcurl4-gnutls-dev libx11-dev libxi-dev \
-            libwayland-dev wayland-protocols libdecor-0-dev
+            libwayland-dev wayland-protocols libdecor-0-dev \
+            libvulkan-dev glslang-tools
 
       - name: Build Linux Binary
         run: |
           meson setup \
             ${{ env.MESON_ARGS }} \
-            -Dwindows-crash-dumps=disabled -Dwrap_mode=nofallback \
+            -Dwindows-crash-dumps=disabled -Dwrap_mode=nofallback -Dref-vulkan=true \
             builddir-linux
           meson compile -C builddir-linux openkp
           strip -s builddir-linux/openkp

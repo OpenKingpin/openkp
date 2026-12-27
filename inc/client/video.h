@@ -45,6 +45,12 @@ typedef struct {
     void (*grab_mouse)(bool grab);
     void (*warp_mouse)(int x, int y);
     bool (*get_mouse_motion)(int *dx, int *dy);
+
+#if USE_REF_VULKAN
+    bool (*vk_get_instance_extensions)(unsigned *count, const char **names);
+    bool (*vk_create_surface)(void *instance, void *surface);
+    void *(*vk_get_instance_proc_addr)(void);
+#endif
 } vid_driver_t;
 
 extern cvar_t       *vid_geometry;

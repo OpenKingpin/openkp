@@ -1974,7 +1974,7 @@ static void check_for_glow_map(image_t *image)
 
     // glow maps are not supported in legacy mode due to
     // various corner cases that are not worth taking care of
-    if (!gl_shaders->integer)
+    if (R_IsVulkan() || !gl_shaders || !gl_shaders->integer)
         return;
 
     // use a temporary image_t to hold glow map stuff.

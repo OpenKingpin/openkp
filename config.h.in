@@ -43,6 +43,7 @@
 #cmakedefine01 USE_PACKETDUP
 #cmakedefine01 USE_PNG
 #cmakedefine01 USE_PROTOCOL_EXTENSIONS
+#cmakedefine01 USE_REF_VULKAN
 
 #ifdef USE_SDL_ENABLED
 #define USE_SDL USE_CLIENT

@@ -30,7 +30,9 @@ statCounters_t  c;
 
 entity_t gl_world;
 
+#if !USE_REF_VULKAN
 refcfg_t r_config;
+#endif
 
 unsigned r_registration_sequence;
 
@@ -1718,3 +1720,41 @@ void R_ModeChanged(int width, int height, int flags)
     r_config.height = height;
     r_config.flags = flags;
 }
+
+#if USE_REF_VULKAN
+const ref_export_t ref_gl = {
+    .Init = GL_R_Init,
+    .Shutdown = GL_R_Shutdown,
+    .BeginRegistration = GL_R_BeginRegistration,
+    .RegisterModel = GL_R_RegisterModel,
+    .RegisterImage = GL_R_RegisterImage,
+    .SetSky = GL_R_SetSky,
+    .EndRegistration = GL_R_EndRegistration,
+    .RenderFrame = GL_R_RenderFrame,
+    .LightPoint = GL_R_LightPoint,
+    .ClearColor = GL_R_ClearColor,
+    .SetAlpha = GL_R_SetAlpha,
+    .SetColor = GL_R_SetColor,
+    .SetClipRect = GL_R_SetClipRect,
+    .ClampScale = GL_R_ClampScale,
+    .SetScale = GL_R_SetScale,
+    .DrawChar = GL_R_DrawChar,
+    .DrawString = GL_R_DrawString,
+    .DrawSizedString = GL_R_DrawSizedString,
+    .GetPicSize = GL_R_GetPicSize,
+    .DrawPic = GL_R_DrawPic,
+    .DrawStretchPic = GL_R_DrawStretchPic,
+    .DrawKeepAspectPic = GL_R_DrawKeepAspectPic,
+    .DrawStretchRaw = GL_R_DrawStretchRaw,
+    .UpdateRawPic = GL_R_UpdateRawPic,
+    .TileClear = GL_R_TileClear,
+    .DrawFill8 = GL_R_DrawFill8,
+    .DrawFill32 = GL_R_DrawFill32,
+    .BeginFrame = GL_R_BeginFrame,
+    .EndFrame = GL_R_EndFrame,
+    .ModeChanged = GL_R_ModeChanged,
+    .VideoSync = GL_R_VideoSync,
+    .GetGLConfig = GL_R_GetGLConfig,
+    .GetDriverMask = GL_R_GetDriverMask,
+};
+#endif

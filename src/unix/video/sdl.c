@@ -34,6 +34,9 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 #include "system/system.h"
 #include "../res/openkp_icon.h"
 #include <SDL.h>
+#if USE_REF_VULKAN
+#include <SDL_vulkan.h>
+#endif
 
 static struct {
     SDL_Window      *window;
@@ -116,7 +119,12 @@ static void mode_changed(void)
 {
     SDL_GetWindowSize(sdl.window, &sdl.win_width, &sdl.win_height);
 
-    SDL_GL_GetDrawableSize(sdl.window, &sdl.width, &sdl.height);
+#if USE_REF_VULKAN
+    if (R_IsVulkan())
+        SDL_Vulkan_GetDrawableSize(sdl.window, &sdl.width, &sdl.height);
+    else
+#endif
+        SDL_GL_GetDrawableSize(sdl.window, &sdl.width, &sdl.height);
 
     Uint32 flags = SDL_GetWindowFlags(sdl.window);
     if (flags & SDL_WINDOW_FULLSCREEN)
@@ -255,19 +263,24 @@ static void shutdown(void)
 
 static bool create_window_and_context(const vrect_t *rc)
 {
-    sdl.window = SDL_CreateWindow(PRODUCT, rc->x, rc->y, rc->width, rc->height,
-                                  SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI);
+    Uint32 win_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+
+    win_flags |= R_IsVulkan() ? SDL_WINDOW_VULKAN : SDL_WINDOW_OPENGL;
+
+    sdl.window = SDL_CreateWindow(PRODUCT, rc->x, rc->y, rc->width, rc->height, win_flags);
     if (!sdl.window) {
         Com_EPrintf("Couldn't create SDL window: %s\n", SDL_GetError());
         return false;
     }
 
-    sdl.context = SDL_GL_CreateContext(sdl.window);
-    if (!sdl.context) {
-        Com_EPrintf("Couldn't create OpenGL context: %s\n", SDL_GetError());
-        SDL_DestroyWindow(sdl.window);
-        sdl.window = NULL;
-        return false;
+    if (!R_IsVulkan()) {
+        sdl.context = SDL_GL_CreateContext(sdl.window);
+        if (!sdl.context) {
+            Com_EPrintf("Couldn't create OpenGL context: %s\n", SDL_GetError());
+            SDL_DestroyWindow(sdl.window);
+            sdl.window = NULL;
+            return false;
+        }
     }
 
     return true;
@@ -282,7 +295,8 @@ static bool init(void)
         return false;
     }
 
-    set_gl_attributes();
+    if (!R_IsVulkan())
+        set_gl_attributes();
 
     SDL_SetEventFilter(my_event_filter, NULL);
 
@@ -299,9 +313,11 @@ static bool init(void)
     }
 
     if (!create_window_and_context(&rc)) {
-        Com_Printf("Falling back to failsafe config\n");
-        SDL_GL_ResetAttributes();
-        if (!create_window_and_context(&rc)) {
+        if (!R_IsVulkan()) {
+            Com_Printf("Falling back to failsafe config\n");
+            SDL_GL_ResetAttributes();
+        }
+        if (R_IsVulkan() || !create_window_and_context(&rc)) {
             shutdown();
             return false;
         }
@@ -561,6 +577,23 @@ static void grab_mouse(bool grab)
     SDL_ShowCursor(!(sdl.flags & QVF_FULLSCREEN));
 }
 
+#if USE_REF_VULKAN
+static bool vk_get_instance_extensions(unsigned *count, const char **names)
+{
+    return SDL_Vulkan_GetInstanceExtensions(sdl.window, count, names) == SDL_TRUE;
+}
+
+static bool vk_create_surface(void *instance, void *surface)
+{
+    return SDL_Vulkan_CreateSurface(sdl.window, (VkInstance)instance, (VkSurfaceKHR *)surface) == SDL_TRUE;
+}
+
+static void *vk_get_instance_proc_addr(void)
+{
+    return SDL_Vulkan_GetVkGetInstanceProcAddr();
+}
+#endif
+
 static bool probe(void)
 {
     return true;
@@ -592,4 +625,10 @@ const vid_driver_t vid_sdl = {
     .grab_mouse = grab_mouse,
     .warp_mouse = warp_mouse,
     .get_mouse_motion = get_mouse_motion,
+
+#if USE_REF_VULKAN
+    .vk_get_instance_extensions = vk_get_instance_extensions,
+    .vk_create_surface = vk_create_surface,
+    .vk_get_instance_proc_addr = vk_get_instance_proc_addr,
+#endif
 };

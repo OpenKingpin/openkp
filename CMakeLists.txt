@@ -25,6 +25,7 @@ option(ENABLE_DEBUG "Enable renderer debugging features" ON)
 option(ENABLE_TESTS "Enable internal self-tests" ON)
 option(ENABLE_MVD "Enable MVD demo client/server routines" ON)
 option(ENABLE_SAVEGAMES "Enable save games support" ON)
+option(ENABLE_VULKAN "Enable runtime-switchable Vulkan renderer" ON)
 
 # Kingpin / OpenKP directories
 set(BASEGAME "main" CACHE STRING "Base game directory name")
@@ -337,6 +338,56 @@ if(USE_DEBUG)
     list(APPEND EXTRA_CLIENT_SRC src/refresh/debug.c)
 endif()
 
+# Vulkan Renderer (runtime-switchable via r_backend)
+set(USE_REF_VULKAN 0)
+set(VULKAN_REF_SRC "")
+if(ENABLE_VULKAN)
+    find_package(Vulkan QUIET)
+    find_program(GLSLANG_VALIDATOR glslangValidator)
+    if(Vulkan_FOUND AND GLSLANG_VALIDATOR)
+        set(USE_REF_VULKAN 1)
+        list(APPEND CLIENT_LIBS Vulkan::Vulkan)
+
+        set(VK_SHADERS
+            "ui_2d.vert:ui_2d_vert_spv"
+            "ui_2d.frag:ui_2d_frag_spv"
+            "world_3d.vert:world_3d_vert_spv"
+            "world_3d.frag:world_3d_frag_spv"
+            "model_3d.vert:model_3d_vert_spv"
+            "model_3d.frag:model_3d_frag_spv"
+            "post.vert:post_vert_spv"
+            "bloom_blur.frag:bloom_blur_frag_spv"
+            "post.frag:post_frag_spv"
+        )
+
+        foreach(shader_spec ${VK_SHADERS})
+            string(REPLACE ":" ";" shader_parts ${shader_spec})
+            list(GET shader_parts 0 shader_file)
+            list(GET shader_parts 1 shader_var)
+            set(shader_in "${CMAKE_CURRENT_SOURCE_DIR}/src/ref_vulkan/shaders/${shader_file}")
+            set(shader_out "${CMAKE_CURRENT_BINARY_DIR}/${shader_var}.h")
+            add_custom_command(
+                OUTPUT ${shader_out}
+                COMMAND ${GLSLANG_VALIDATOR} -V --vn ${shader_var} -o ${shader_out} ${shader_in}
+                DEPENDS ${shader_in}
+                VERBATIM
+            )
+            list(APPEND VULKAN_REF_SRC ${shader_out})
+        endforeach()
+
+        list(APPEND VULKAN_REF_SRC
+            src/ref_vulkan/vk_main.c
+            src/ref_vulkan/vk_images.c
+            src/ref_vulkan/vk_draw.c
+            src/ref_vulkan/vk_world.c
+            src/ref_vulkan/vk_models.c
+        )
+        message(STATUS "Vulkan renderer enabled (glslangValidator: ${GLSLANG_VALIDATOR})")
+    else()
+        message(STATUS "Vulkan renderer disabled (Vulkan or glslangValidator not found)")
+    endif()
+endif()
+
 # Generate config.h
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/config.h.in
@@ -434,6 +485,7 @@ set(REFRESH_SRC
     src/refresh/tess.c
     src/refresh/texture.c
     src/refresh/world.c
+    ${VULKAN_REF_SRC}
 )
 
 # OpenKP Executable

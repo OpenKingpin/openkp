@@ -421,6 +421,76 @@ if get_option('debug')
   refresh_src += 'src/refresh/debug.c'
 endif
 
+if get_option('ref-vulkan')
+  vulkan = dependency('vulkan')
+  glslang = find_program('glslangValidator')
+  ui_2d_vert_spv = custom_target('ui_2d_vert_spv',
+    input:   'src/ref_vulkan/shaders/ui_2d.vert',
+    output:  'ui_2d_vert_spv.h',
+    command: [glslang, '-V', '--vn', 'ui_2d_vert_spv', '-o', '@OUTPUT@', '@INPUT@'],
+  )
+  ui_2d_frag_spv = custom_target('ui_2d_frag_spv',
+    input:   'src/ref_vulkan/shaders/ui_2d.frag',
+    output:  'ui_2d_frag_spv.h',
+    command: [glslang, '-V', '--vn', 'ui_2d_frag_spv', '-o', '@OUTPUT@', '@INPUT@'],
+  )
+  world_3d_vert_spv = custom_target('world_3d_vert_spv',
+    input:   'src/ref_vulkan/shaders/world_3d.vert',
+    output:  'world_3d_vert_spv.h',
+    command: [glslang, '-V', '--vn', 'world_3d_vert_spv', '-o', '@OUTPUT@', '@INPUT@'],
+  )
+  world_3d_frag_spv = custom_target('world_3d_frag_spv',
+    input:   'src/ref_vulkan/shaders/world_3d.frag',
+    output:  'world_3d_frag_spv.h',
+    command: [glslang, '-V', '--vn', 'world_3d_frag_spv', '-o', '@OUTPUT@', '@INPUT@'],
+  )
+  model_3d_vert_spv = custom_target('model_3d_vert_spv',
+    input:   'src/ref_vulkan/shaders/model_3d.vert',
+    output:  'model_3d_vert_spv.h',
+    command: [glslang, '-V', '--vn', 'model_3d_vert_spv', '-o', '@OUTPUT@', '@INPUT@'],
+  )
+  model_3d_frag_spv = custom_target('model_3d_frag_spv',
+    input:   'src/ref_vulkan/shaders/model_3d.frag',
+    output:  'model_3d_frag_spv.h',
+    command: [glslang, '-V', '--vn', 'model_3d_frag_spv', '-o', '@OUTPUT@', '@INPUT@'],
+  )
+  post_vert_spv = custom_target('post_vert_spv',
+    input:   'src/ref_vulkan/shaders/post.vert',
+    output:  'post_vert_spv.h',
+    command: [glslang, '-V', '--vn', 'post_vert_spv', '-o', '@OUTPUT@', '@INPUT@'],
+  )
+  bloom_blur_frag_spv = custom_target('bloom_blur_frag_spv',
+    input:   'src/ref_vulkan/shaders/bloom_blur.frag',
+    output:  'bloom_blur_frag_spv.h',
+    command: [glslang, '-V', '--vn', 'bloom_blur_frag_spv', '-o', '@OUTPUT@', '@INPUT@'],
+  )
+  post_frag_spv = custom_target('post_frag_spv',
+    input:   'src/ref_vulkan/shaders/post.frag',
+    output:  'post_frag_spv.h',
+    command: [glslang, '-V', '--vn', 'post_frag_spv', '-o', '@OUTPUT@', '@INPUT@'],
+  )
+  client_deps += vulkan
+  refresh_src += [
+    'src/ref_vulkan/vk_main.c',
+    'src/ref_vulkan/vk_images.c',
+    'src/ref_vulkan/vk_draw.c',
+    'src/ref_vulkan/vk_world.c',
+    'src/ref_vulkan/vk_models.c',
+    ui_2d_vert_spv,
+    ui_2d_frag_spv,
+    world_3d_vert_spv,
+    world_3d_frag_spv,
+    model_3d_vert_spv,
+    model_3d_frag_spv,
+    post_vert_spv,
+    bloom_blur_frag_spv,
+    post_frag_spv,
+  ]
+  config.set10('USE_REF_VULKAN', true)
+else
+  config.set10('USE_REF_VULKAN', false)
+endif
+
 if get_option('game-abi-hack').require(x86 and cc.get_id() == 'gcc' and cc.has_argument('-mstackrealign')).allowed()
   config.set10('USE_GAME_ABI_HACK', true)
   engine_args += '-mstackrealign'
@@ -525,6 +595,7 @@ summary({
   'mvd-server'         : config.get('USE_MVD_SERVER', 0) != 0,
   'openal'             : config.get('USE_OPENAL', 0) != 0,
   'packetdup-hack'     : config.get('USE_PACKETDUP', 0) != 0,
+  'ref-vulkan'         : config.get('USE_REF_VULKAN', 0) != 0,
   'save-games'         : config.get('USE_SAVEGAMES', 0) != 0,
   'sdl2'               : config.get('USE_SDL', '') != '',
   'software-sound'     : config.get('USE_SNDDMA', 0) != 0,
